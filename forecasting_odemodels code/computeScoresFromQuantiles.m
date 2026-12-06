@@ -25,7 +25,7 @@ function [perfC, perfF] = computeScoresFromQuantiles(Q, levels, datalatest, nCal
 %     coverage        share of observations inside [q0.025, q0.975], in percent
 %     WIS             (1/(K + 1/2)) * ( 0.5*|y - median| + sum_k (alpha_k/2) * IS_k ),
 %                     alpha = [0.02 0.05 0.1:0.1:0.9], K = 11
-%   Interval bounds below zero are set to zero, as in those functions.
+%   Issued quantiles below zero, including the median, are set to zero.
 %
 %   Purpose: a linear-pool ensemble has EXACT quantiles (the weighted quantiles
 %   of all members' draws, getensemble_linearpool_from_curves). Scoring those
@@ -71,22 +71,20 @@ end
 
 % Per-row scores for every row that has an observation.
 nRows = min(nObs, nCalib + horizon);
-absErr = nan(nRows, 1);  sqErr = nan(nRows, 1);  inside = nan(nRows, 1);  wis = nan(nRows, 1);
+absErr = nan(nRows, 1);  sqErr = nan(nRows, 1);  inside = nan(nRows, 1);
 for t = 1:nRows
     m = Q(t, iMed);
+    if m < 0, m = 0; end
     absErr(t) = abs(y(t) - m);
     sqErr(t)  = (y(t) - m)^2;
     L95 = max(Q(t, iL95), 0);  U95 = max(Q(t, iU95), 0);
     inside(t) = double(y(t) >= L95 && y(t) <= U95);
-    s = 0;
-    for k = 1:K
-        a = alphas(k);
-        L = max(Q(t, iLo(k)), 0);  U = max(Q(t, iHi(k)), 0);
-        IS = (U - L) + (2 / a) * (L - y(t)) * (y(t) < L) + (2 / a) * (y(t) - U) * (y(t) > U);
-        s = s + (a / 2) * IS;
-    end
-    wis(t) = (0.5 * absErr(t) + s) / (K + 0.5);
 end
+
+cols = [iLo iMed fliplr(iHi)];
+issued = Q(1:nRows,cols);
+issued(issued < 0) = 0;
+wis = wisFromQuantiles(issued,y(1:nRows),levels(cols));
 
 c = 1:nCalib;
 perfC = [mean(absErr(c)) mean(sqErr(c)) 100 * mean(inside(c)) mean(wis(c))];

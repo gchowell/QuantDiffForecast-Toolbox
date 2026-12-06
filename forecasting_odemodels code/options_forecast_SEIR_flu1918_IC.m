@@ -209,6 +209,7 @@ params.initial=[0.76 1/1.9 1/4.1 550000 4 4]; % initial parameter values/guesses
 
 params.fixed=[0 1 1 1 0 1]; % Boolean vector to indicate any parameters that should remain fixed (1) to initial values indicated in params.initial. Otherwise the parameter is estimated (0). Here beta and I_0 are estimated; E_0 is not read by the function below.
 params.fixI0=1; % Boolean variable indicating if the initial value of the fitting variable is fixed according to the first observation in the time series (1). Otherwise, it will be estimated along with other parameters (0).
+params.baselineWindow = 7; % daily observations
 params.composite=@R0s;  % Estimate a composite function of the individual model parameter estimates otherwise it is left empty.
 params.composite_name='R_0'; % Name of the composite parameter
 params.extra0=[]; % optional constants passed into the model function (empty if none)

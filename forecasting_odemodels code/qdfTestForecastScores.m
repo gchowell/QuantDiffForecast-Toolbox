@@ -119,7 +119,7 @@ ok8 = all(isfinite(T8.WIS(1:4))) && all(isnan(T8.WIS(5:6))) && all(isnan(T8.WIS_
 results = localAdd(results, '8 horizons beyond the data', ok8, sprintf('scored %d of %d; mean WIS = %.8f', Sshort.summary.nScored, H, Sshort.summary.WIS));
 
 % 9 ---------------------------------------------------------------------------
-baseDraws = baselineForecast(data1, H, 'flat', 400, 1);
+baseDraws = baselineForecast(data1, H, 'flat_legacy', 400, 1);
 Sf = quantdiffForecastScores(draws, datalatest, nCalib, H, 'BaselineDraws', baseDraws);
 medBase = median(baseDraws(nCalib + 1:end, :), 2);
 missingCaught = false;
@@ -139,6 +139,16 @@ ok9 = all(isfinite(Sf.perHorizon.WIS_baseline)) && all(Sf.perHorizon.WIS_baselin
 results = localAdd(results, '9 baseline and comparison checks', ok9, ...
     sprintf('baseline median = %g at every step (last calibration value %g); relative WIS = %.4f; errors caught: %d %d', ...
     medBase(1), obs(nCalib), Sf.summary.relWIS, missingCaught, badCaught));
+
+% Empirical forecasts are constructed directly at the target frequency.
+cal = [1:65; 999 888 1:63]';
+[point, samples, used] = qdfEmpiricalTargets(cal(:,2),17,7,7,200);
+totals = sum(reshape(cal(3:end,2),7,[]),1)';
+weekly = baselineForecast([(1:9)' totals],2);
+ok10 = used == 1 && all(point == totals(end)) && isequal(samples,weekly(end-1:end,:));
+[short, info] = baselineForecast([1 5;2 8;3 11],2,'flat',[],[],[],7);
+ok10 = ok10 && all(info.point == 8) && all(all(isnan(short(4:5,:))));
+results = localAdd(results, '10 empirical persistence', ok10, 'Origin-aligned totals and short-window fallback.');
 
 fprintf('\n%d of %d checks passed.\n', sum(strcmp(results(:, 2), 'PASS')), size(results, 1));
 end

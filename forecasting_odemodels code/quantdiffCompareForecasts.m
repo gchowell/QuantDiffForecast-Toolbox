@@ -24,7 +24,7 @@ function R = quantdiffCompareForecasts(optionsHandles, windows, horizon, varargi
 %                  and prints the command to run.
 %     'Seed'       seed for those runs and for the baseline draws (default 1)
 %     'Aggregate'  k: score totals over blocks of k forecast steps (default 1)
-%     'Baseline'   'flat' (default), 'trend' or 'none' (see baselineForecast)
+%     'Baseline'   'flat' (default), 'flat_legacy', 'trend' or 'none' (see baselineForecast)
 %     'FitIndex'   which fitted series to score (default 1)
 %     'Save'       true (default) -> write three CSV files to <toolbox>/output
 %     'Name'       tag used in those file names (default 'comparison')
@@ -101,8 +101,8 @@ else
         error('quantdiffCompareForecasts:tend', '''Tend'' must be a scalar or have one value per window (%d).', nW);
     end
 end
-if ~any(strcmp(baseType, {'flat', 'trend', 'none'}))
-    error('quantdiffCompareForecasts:baseline', '''Baseline'' must be ''flat'', ''trend'' or ''none''.');
+if ~any(strcmp(baseType, {'flat', 'flat_legacy', 'trend', 'none'}))
+    error('quantdiffCompareForecasts:baseline', '''Baseline'' must be ''flat'', ''flat_legacy'', ''trend'' or ''none''.');
 end
 
 basePath = fileparts(mfilename('fullpath'));
@@ -115,7 +115,7 @@ end
 
 % Per-target scores: windows x horizons x models.
 AE = nan(nW, nH, K); SE = AE; C50 = AE; C95 = AE; WIS = AE; WISL = AE; MED = AE;
-OBS = nan(nW, nH); WISB = nan(nW, nH); ORIGIN = nan(nW, 1);
+OBS = nan(nW, nH); WISB = nan(nW, nH); ORIGIN = nan(nW, 1); usedWindows = zeros(nW,1);
 R.files = cell(nW, K);
 
 for w = 1:nW
@@ -123,6 +123,13 @@ for w = 1:nW
     obsRef = [];
     for k = 1:K
         [cad, ~, ~, dist1k, ~, ~, modelk, paramsk, varsk] = optionsHandles{k}();
+        if strcmp(baseType,'flat') && agg == 1
+            if k == 1
+                windowRef = qdfBaselineWindow(paramsk);
+            elseif qdfBaselineWindow(paramsk) ~= windowRef
+                error('quantdiffCompareForecasts:window','Models scored together must share the baseline window.');
+            end
+        end
         if ~isempty(method1) && method1 > 0, dist1k = method1; end
         fname = qdf_forecast_matname(cad, modelk.name, varsk.fit_index(fitIdx), paramsk.fixI0, ...
             method1, dist1k, tstart, tend(w), W, horizon);
@@ -152,8 +159,10 @@ for w = 1:nW
         if k == 1
             obsRef = obs(1:nCmp, :);
             ORIGIN(w) = obs(nCalib, 1);
-            baseDraws = [];
-            if ~strcmp(baseType, 'none')
+            baseDraws = []; targetDraws = [];
+            if strcmp(baseType, 'flat')
+                [~, targetDraws, usedWindows(w)] = qdfEmpiricalTargets(calib(:,2),horizon,qdfBaselineWindow(paramsk),agg,200);
+            elseif ~strcmp(baseType, 'none')
                 baseDraws = baselineForecast(calib, horizon, baseType, size(F.forecast2, 2), seed);
             end
         elseif nCalib ~= W || ~isequal(obs(1:nCmp, :), obsRef)
@@ -162,13 +171,10 @@ for w = 1:nW
                 labels{k}, labels{1}, tstart, tstart + W - 1);
         end
 
-        if isempty(baseDraws)
-            S = quantdiffForecastScores(F.forecast2, obs, nCalib, horizon, 'Aggregate', agg);
-        else
-            S = quantdiffForecastScores(F.forecast2, obs, nCalib, horizon, 'Aggregate', agg, 'BaselineDraws', baseDraws);
-            WISB(w, :) = S.perHorizon.WIS_baseline';
-        end
+        S = quantdiffForecastScores(F.forecast2, obs, nCalib, horizon, 'Aggregate', agg, ...
+            'BaselineDraws', baseDraws, 'BaselineTargetDraws', targetDraws);
         T = S.perHorizon;
+        if k == 1 && ~strcmp(baseType,'none'), WISB(w,:) = T.WIS_baseline'; end
         OBS(w, :) = T.observed';
         MED(w, :, k) = T.median';   AE(w, :, k) = T.abs_error';  SE(w, :, k) = T.sq_error';
         C50(w, :, k) = T.cover50';  C95(w, :, k) = T.cover95';
@@ -193,6 +199,19 @@ R.perHorizon = [table(cModel, 'VariableNames', {'model'}), array2table(M, 'Varia
     {'tstart', 'windowsize', 'origin_time', 'horizon', 'observed', 'median', 'abs_error', 'sq_error', ...
      'cover50', 'cover95', 'WIS', 'WIS_log', 'WIS_baseline'})];
 R.perHorizon.relWIS = R.perHorizon.WIS ./ R.perHorizon.WIS_baseline;
+R.perHorizon.relWIS(R.perHorizon.WIS_baseline <= 0) = NaN;
+if strcmp(baseType,'flat')
+    R.perHorizon.baseline_window = repmat(repelem(usedWindows,nH,1),K,1);
+end
+
+% Rows are contiguous by model and origin, with lead varying fastest.
+for field = {'WIS','WIS_baseline'}
+    name = field{1};
+    values = reshape(R.perHorizon.(name),nH,[]);
+    through = cumsum(values,1)./(1:nH)';
+    R.perHorizon.([name '_at_lead']) = values(:);
+    R.perHorizon.([name '_through_lead']) = through(:);
+end
 
 % ---- means over the targets every model has a score for
 common = all(isfinite(WIS), 3);                       % windows x horizons
@@ -247,6 +266,8 @@ if n == 0
     return
 end
 wb = mean(wisb(use));
+ratio = NaN;
+if wb > 0, ratio = mean(wis(use)) / wb; end
 v = [mean(ae(use)), sqrt(mean(se(use))), 100 * mean(c50(use)), 100 * mean(c95(use)), ...
-     mean(wis(use)), mean(wisl(use)), wb, mean(wis(use)) / wb, n];
+     mean(wis(use)), mean(wisl(use)), wb, ratio, n];
 end

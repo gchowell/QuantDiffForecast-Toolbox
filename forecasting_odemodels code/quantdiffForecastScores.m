@@ -18,8 +18,9 @@ function S = quantdiffForecastScores(draws, datalatest, nCalib, horizon, varargi
 %                    counts into weekly totals): every trajectory is summed
 %                    over each block before scoring, and so are the
 %                    observations. A trailing incomplete block is dropped.
-%   'BaselineDraws'  draws of a reference forecast in the same layout (for
-%                    example from baselineForecast); adds its WIS and the
+%   'BaselineTargetDraws'  empirical marginals already on the target scale, one row per block.
+%   'BaselineDraws'  joint trajectories of a reference forecast in the same layout (for
+%                    example from the trend baseline); adds its WIS and the
 %                    relative WIS to the output
 %
 %   Output S (struct)
@@ -45,7 +46,7 @@ function S = quantdiffForecastScores(draws, datalatest, nCalib, horizon, varargi
 %                   baseline, WIS_baseline and relWIS = mean(WIS)/mean(WIS_baseline)
 %
 %   Definitions (identical to computeWIS and computeforecastperformance)
-%     point forecast  the median of the draws
+%     point forecast  the issued median, set to zero when negative
 %     interval        quantiles of the draws, set to zero when negative
 %     WIS             (1/(K + 1/2)) * ( 0.5*|y - median| + sum_k (alpha_k/2) * IS_k ),
 %                     alpha = [0.02 0.05 0.1:0.1:0.9], K = 11
@@ -60,9 +61,11 @@ function S = quantdiffForecastScores(draws, datalatest, nCalib, horizon, varargi
 p = inputParser;
 p.addParameter('Aggregate', 1);
 p.addParameter('BaselineDraws', []);
+p.addParameter('BaselineTargetDraws', []);
 p.parse(varargin{:});
 k = p.Results.Aggregate;
 baseDraws = p.Results.BaselineDraws;
+targetDraws = p.Results.BaselineTargetDraws;
 
 if ~isnumeric(draws) || ~ismatrix(draws) || isempty(draws) || ~isreal(draws)
     error('quantdiffForecastScores:draws', 'draws must be a real numeric matrix, one column per trajectory.');
@@ -112,7 +115,7 @@ wisLog = localScore(log1p(max(D, 0)), log1p(max(y, 0)));
 
 absErr = abs(y - med);
 sqErr = (y - med) .^ 2;
-scored = isfinite(y);
+scored = isfinite(y) & isfinite(med);
 c50(~scored) = NaN; c95(~scored) = NaN;
 wisLog(~scored) = NaN;                         % max(NaN, 0) is 0 in MATLAB, so set these explicitly
 
@@ -120,11 +123,18 @@ S.perHorizon = table((1:nB)', stepFrom, stepTo, tFrom, tTo, y, med, absErr, sqEr
     'VariableNames', {'horizon', 'step_from', 'step_to', 'time_from', 'time_to', 'observed', 'median', ...
     'abs_error', 'sq_error', 'cover50', 'cover95', 'WIS', 'WIS_log'});
 
-hasBase = ~isempty(baseDraws);
+if ~isempty(targetDraws) && (~isempty(baseDraws) || size(targetDraws,1) ~= nB)
+    error('quantdiffForecastScores:baseline','Supply joint trajectories or one row of marginal samples per scored target.');
+end
+if ~isempty(baseDraws)
+    targetDraws = localAggregate(baseDraws(nCalib + (1:nB * k), :), k, nB);
+end
+hasBase = ~isempty(targetDraws);
 if hasBase
-    wisBase = localScore(localAggregate(baseDraws(nCalib + (1:nB * k), :), k, nB), y);
+    wisBase = localScore(targetDraws, y);
     S.perHorizon.WIS_baseline = wisBase;
     S.perHorizon.relWIS = wis ./ wisBase;
+    S.perHorizon.relWIS(wisBase <= 0) = NaN;
 end
 
 % Running means over horizons 1..h (the convention of the runners' files).
@@ -133,6 +143,13 @@ S.cumulative = table(h, cumsum(absErr) ./ h, cumsum(sqErr) ./ h, 100 * cumsum(c5
     cumsum(wis) ./ h, cumsum(wisLog) ./ h, ...
     'VariableNames', {'horizon', 'MAE', 'MSE', 'coverage50', 'coverage95', 'WIS', 'WIS_log'});
 
+S.perHorizon = addLeadScoreColumns(S.perHorizon,[absErr sqErr 100*c95 wis], ...
+    [S.cumulative.MAE S.cumulative.MSE S.cumulative.coverage95 S.cumulative.WIS]);
+if hasBase
+    S.perHorizon.WIS_baseline_at_lead = wisBase;
+    S.perHorizon.WIS_baseline_through_lead = cumsum(wisBase)./h;
+end
+
 % Means over the scored horizons.
 S.summary = struct('nScored', nnz(scored), 'MAE', mean(absErr(scored)), 'MSE', mean(sqErr(scored)), ...
     'RMSE', sqrt(mean(sqErr(scored))), 'coverage50', 100 * mean(c50(scored)), 'coverage95', 100 * mean(c95(scored)), ...
@@ -140,7 +157,10 @@ S.summary = struct('nScored', nnz(scored), 'MAE', mean(absErr(scored)), 'MSE', m
 if hasBase
     both = scored & isfinite(wisBase);
     S.summary.WIS_baseline = mean(wisBase(both));
-    S.summary.relWIS = mean(wis(both)) / mean(wisBase(both));
+    S.summary.relWIS = NaN;
+    if S.summary.WIS_baseline > 0
+        S.summary.relWIS = mean(wis(both)) / S.summary.WIS_baseline;
+    end
 end
 end
 
@@ -162,19 +182,9 @@ end
 % < WIS, median and interval coverage of each row of D against y              ==>
 % <============================================================================>
 function [wis, med, c50, c95] = localScore(D, y)
-alphas = [0.02 0.05 0.1:0.1:0.9];
-K = numel(alphas);
-n = size(D, 1);
-wis = nan(n, 1); med = nan(n, 1); c50 = nan(n, 1); c95 = nan(n, 1);
-levels = [alphas / 2, 1 - alphas / 2, 0.5, 0.25, 0.75, 0.025, 0.975];
-for t = 1:n
-    q = quantile(D(t, :), levels);
-    L = max(q(1:K), 0);
-    U = max(q(K + 1:2 * K), 0);
-    med(t) = q(2 * K + 1);
-    IS = (U - L) + (2 ./ alphas) .* (L - y(t)) .* (y(t) < L) + (2 ./ alphas) .* (y(t) - U) .* (y(t) > U);
-    wis(t) = (0.5 * abs(y(t) - med(t)) + sum((alphas / 2) .* IS)) / (K + 0.5);
-    c50(t) = double(y(t) >= max(q(2 * K + 2), 0) && y(t) <= max(q(2 * K + 3), 0));
-    c95(t) = double(y(t) >= max(q(2 * K + 4), 0) && y(t) <= max(q(2 * K + 5), 0));
-end
+[issued,~,levels] = computeQuantiles(y(:),D,0);
+wis = wisFromQuantiles(issued,y,levels);
+med = issued(:,12);
+c50 = double(y >= issued(:,7) & y <= issued(:,17));
+c95 = double(y >= issued(:,2) & y <= issued(:,22));
 end

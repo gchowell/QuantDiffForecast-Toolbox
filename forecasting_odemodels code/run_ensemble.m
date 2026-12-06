@@ -41,7 +41,7 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 %                         'tstart' selects that window and 'tend' must equal the tend1 the
 %                         models were run with (defaults 1, 1)
 %     'Nens'              number of pooled trajectories drawn for the figure, and of
-%                         baseline draws (default: M of the members)
+%                         baseline draws (default: the smallest member draw count)
 %     'Seed'              seed of the trajectory sample and of the baselines (default 1);
 %                         the ensemble's and the members' scores do not depend on it
 %     'Plot'              true/false (default true)
@@ -53,7 +53,7 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 %   full horizon), performanceF_ens_byhorizon (1 x nW cell; rows [h MAE MSE Coverage
 %   WIS WIS_baseline_flat WIS_baseline_trend relWIS_flat relWIS_trend] for
 %   h = 1..horizon, each averaged over horizons 1..h like the members' files),
-%   WIS_baselines (nW x 2: hub flat, log-linear trend; see baselineForecast),
+%   WIS_baselines (nW x 2: empirical persistence, log-linear trend; see baselineForecast),
 %   relWIS_ens (nW x 2), relWIS_models (nW x K x 2) at the full horizon,
 %   AICcs (nW x K), files (the .mat files read).
 %
@@ -71,6 +71,7 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 
 global method1 %#ok<GVMIS>  set as a side effect inside the options functions
 
+[weight_type1,weightRule] = ensembleWeightRule(weight_type1);
 p = inputParser;
 p.addParameter('tstart', 1);
 p.addParameter('tend', 1);
@@ -96,7 +97,7 @@ if ~isfolder(outputDir), mkdir(outputDir); end
 
 nW = numel(calibrationperiods1);
 R = struct('calibrationperiods', calibrationperiods1(:)', 'members', {modelNames}, 'weight_type1', weight_type1, ...
-    'rule', '', 'weights', nan(nW, K), 'AICcs', nan(nW, K), ...
+    'rule', '', 'weight_rule', weightRule, 'weights', nan(nW, K), 'AICcs', nan(nW, K), ...
     'performanceC_models', nan(nW, 4, K), 'performanceF_models', nan(nW, 4, K), ...
     'performanceC_ens', nan(nW, 4), 'performanceF_ens', nan(nW, 4), 'performanceF_ens_byhorizon', {cell(1, nW)}, ...
     'WIS_baselines', nan(nW, 2), 'relWIS_ens', nan(nW, 2), 'relWIS_models', nan(nW, K, 2), 'files', {cell(nW, K)});
@@ -120,7 +121,7 @@ for w = 1:nW
                 'Run Run_Forecasting_ODEModel(%s, %d, %d, %d, %d) first.'], k, modelNames{k}, windowsize1, fpath, ...
                 func2str(optionsHandles{k}), tstart1, tend1, windowsize1, forecastingperiod1);
         end
-        S{k} = load(fpath, needVars{:});                  % named variables only: no workspace dump
+        S{k} = load(fpath, needVars{:}, 'forecast1');                  % named variables only: no workspace dump
         missing = needVars(~isfield(S{k}, needVars));
         if ~isempty(missing)
             error('run_ensemble:vars', '%s lacks variables %s (written by an older runner?).', fname, strjoin(missing, ', '));
@@ -133,21 +134,20 @@ for w = 1:nW
             R.performanceF_models(w, :, k) = [S{k}.MAEFSS(end) S{k}.MSEFSS(end) S{k}.PIFSS(end) S{k}.WISFSS(end)];
         end
         R.files{w, k} = fname;
-        if k == 1, caddisease1 = caddisease_INP; datatype1 = datatype_INP; dist1_1 = dist1_k; end
+        if k == 1
+            baselineWindow = qdfBaselineWindow(params_INP);
+            caddisease1 = caddisease_INP; datatype1 = datatype_INP; dist1_1 = dist1_k;
+        elseif qdfBaselineWindow(params_INP) ~= baselineWindow
+            error('run_ensemble:window','Ensemble members must share the baseline window.');
+        end
     end
     R.AICcs(w, :) = AICc;
 
-    % Members must share the time grid; the pool also needs the same number of
-    % draws, so a model with more draws is truncated to the smallest M.
-    T = cellfun(@(c) size(c, 1), curves); M = cellfun(@(c) size(c, 2), curves);
+    % Each member distributes its weight among all of its own draws.
+    T = cellfun(@(c) size(c, 1), curves);
     if any(T ~= T(1))
         error('run_ensemble:grid', 'Members have different forecast lengths (%s); same window and horizon required.', mat2str(T));
     end
-    if any(M ~= M(1))
-        warning('run_ensemble:draws', 'Members have different numbers of draws (%s); truncating to %d.', mat2str(M), min(M));
-        for k = 1:K, curves{k} = curves{k}(:, 1:min(M)); end
-    end
-
     % Weights: larger for the better model (see ensembleWeights).
     [weights1, winfo] = ensembleWeights(weight_type1, AICc, WISC);
     R.weights(w, :) = weights1; R.rule = winfo.rule;
@@ -160,7 +160,7 @@ for w = 1:nW
     % curvesEns, which added sampling noise of about 1% of the WIS with 6000 draws
     % per member and about 5% with 400.)
     levelsQ = [0.01 0.025 0.05:0.05:0.95 0.975 0.99];
-    NensW = Nens; if isempty(NensW), NensW = size(curves{1}, 2); end
+    NensW = Nens; if isempty(NensW), NensW = min(cellfun(@(c) size(c,2),curves)); end
     [Qens, forecast1, ~, ~, curvesEns] = getensemble_linearpool_from_curves(weights1, curves{:}, ...
         'ProbsOut', levelsQ, 'Nens', NensW, 'Seed', seed);
 
@@ -178,13 +178,10 @@ for w = 1:nW
         R.performanceF_ens(w, :) = perfF_e(end, 2:5);
     end
 
-    % Members scored through the same path (the exact quantiles of their own draws),
-    % so ensemble and members are compared on the same footing. These values replace
-    % the ones read from the members' files above; they agree with them up to the
-    % quantile convention (the runners interpolate between draws). The weights are
-    % still computed from the members' saved AICc / calibration WIS.
+    % Score each member using the same quantiles its individual runner exports.
     for k = 1:K
-        Qk = getensemble_linearpool_from_curves(1, curves{k}, 'ProbsOut', levelsQ);
+        [qc,qf] = computeQuantiles(data1,S{k}.forecast2,forecastingperiod1);
+        Qk = [qc;qf];
         [perfC_k, perfF_k] = computeScoresFromQuantiles(Qk, levelsQ, datalatest, nCalib, forecastingperiod1);
         R.performanceC_models(w, :, k) = perfC_k;
         if ~isempty(perfF_k)
@@ -205,41 +202,54 @@ for w = 1:nW
         forecastdata = [[tv; pad] [dA; pad] forecast1];
     end
     Tf = array2table(forecastdata, 'VariableNames', {'time', 'data', 'median', 'LB', 'UB'});
+    modelMedian = qdfPooledModelMedian(S,weights1,nF);
+    Tf = addForecastMedians(Tf,modelMedian,false);
     writetable(Tf, fullfile(outputDir, strcat('Forecast', suffix)));
+    qNames = arrayfun(@(p) sprintf('Q_%.3f',p),levelsQ,'UniformOutput',false);
+    writetable(array2table(Qens,'VariableNames',qNames),fullfile(outputDir,strcat('quantile',suffix)));
+
+    writeEnsembleWeights(fullfile(outputDir,strcat('ensemble-weights',suffix)),modelNames,weight_type1,weights1,AICc,WISC);
 
     Tc = array2table([windowsize1 R.performanceC_ens(w, :) weights1], ...
         'VariableNames', [{'Calibrationperiod', 'MAE', 'MSE', 'Coverage 95%PI', 'WIS'} strcat('w_', matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(cellstr(modelNames))))]);
     writetable(Tc, fullfile(outputDir, strcat('performance-calibration', suffix)));
 
     if hasF
-        % Parameter-free baselines scored on the same targets with the same number
-        % of draws: the forecast-hub flat baseline and a log-linear trend baseline
-        % (see baselineForecast). Relative WIS = WIS / WIS_baseline; < 1 beats it.
-        % The observed calibration series is taken from datalatest. The runner's
-        % saved data1 holds the same observed rows (it restores them after the
-        % bootstrap loop), so here data1 only supplies the number of rows.
-        calib = datalatest(1:size(data1, 1), 1:2);
+        % Score both baselines against the same held-out targets.
+        calib = data1;
         WISb = struct('flat', [], 'trend', []);
         for bt = {'flat', 'trend'}
+            if strcmp(bt{1},'flat')
+                [bdraws,baseInfo] = baselineForecast(calib,forecastingperiod1,'flat',200,[],[],baselineWindow);
+                baseScores = quantdiffForecastScores(bdraws,datalatest,nCalib,forecastingperiod1);
+                WISb.flat = baseScores.cumulative.WIS;
+                continue
+            end
             bdraws = baselineForecast(calib, forecastingperiod1, bt{1}, NensW, seed);
             Qb = getensemble_linearpool_from_curves(1, bdraws, 'ProbsOut', levelsQ);
             [~, perfF_b] = computeScoresFromQuantiles(Qb, levelsQ, datalatest, nCalib, forecastingperiod1);
             WISb.(bt{1}) = perfF_b(:, 5);
         end
         R.WIS_baselines(w, :) = [WISb.flat(end) WISb.trend(end)];
-        R.relWIS_ens(w, :) = perfF_e(end, 5) ./ R.WIS_baselines(w, :);
+        denom = [WISb.flat WISb.trend];
+        denom(denom <= 0) = NaN;
+        R.relWIS_ens(w, :) = perfF_e(end, 5) ./ denom(end, :);
         for k = 1:K
-            R.relWIS_models(w, k, :) = R.performanceF_models(w, 4, k) ./ R.WIS_baselines(w, :);
+            R.relWIS_models(w, k, :) = R.performanceF_models(w, 4, k) ./ denom(end, :);
         end
 
         % Same layout as the members' performance-forecasting file: one row per
         % horizon h, each metric averaged over horizons 1..h (as computeforecast-
         % performance / computeWIS define them), plus the baseline and relative WIS.
         perfF = [perfF_e ...
-                 WISb.flat WISb.trend perfF_e(:, 5) ./ WISb.flat perfF_e(:, 5) ./ WISb.trend];
+                 WISb.flat WISb.trend perfF_e(:, 5) ./ denom];
         R.performanceF_ens_byhorizon{w} = perfF;
         Tfp = array2table(perfF, 'VariableNames', {'Horizon', 'MAE', 'MSE', 'Coverage 95%PI', 'WIS', ...
             'WIS_baseline_flat', 'WIS_baseline_trend', 'relWIS_flat', 'relWIS_trend'});
+        Tfp.baseline_window = repmat(baseInfo.window,height(Tfp),1);
+        rows = nCalib+(1:forecastingperiod1);
+        Tfp.WIS_at_lead = wisFromQuantiles(Qens(rows,:),datalatest(rows,2),levelsQ);
+        Tfp.WIS_through_lead = perfF_e(:,5);
         writetable(Tfp, fullfile(outputDir, strcat('performance-forecasting', suffix)));
     end
 

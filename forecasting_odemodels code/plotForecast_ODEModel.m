@@ -325,6 +325,7 @@ for i=tstart1:1:tend1  %rolling window analysis
         % here contains the same variables (as they were when it was saved) and would
         % overwrite earlier windows, e.g. with bootstrap medians from runs before Nov 2026.
         keepEstimates = {param_estims, paramss, composite12, param_bootmedian, estimOutsideCI};
+        clear forecast1
         load(fullFilePath, '-mat');
         [param_estims, paramss, composite12, param_bootmedian, estimOutsideCI] = keepEstimates{:};
 
@@ -375,6 +376,9 @@ for i=tstart1:1:tend1  %rolling window analysis
         LB1 = max(quantile(forecast2', 0.025)', 0);
 
         median1=median(forecast2,2);
+        median1(median1<0)=0;
+        modelMedian=NaN(size(median1));
+        if exist('forecast1','var'), modelMedian=median(forecast1,2); end
 
         figure(100+i*20+j)
 
@@ -520,6 +524,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
             T = array2table(forecastdata);
             T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
+            T = addForecastMedians(T,modelMedian,false);
             %writetable(T,strcat('./output/Forecast-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-tstart-',num2str(i),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
             fileName = strcat('Forecast-','model_name-',model.name,'-fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv');
@@ -537,6 +542,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
             T = array2table(forecastdata);
             T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
+            T = addForecastMedians(T,modelMedian,false);
             %writetable(T,strcat('./output/Forecast-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-tstart-',num2str(i),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
             fileName = strcat('Forecast-','model_name-',model.name,'-fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv');
@@ -922,8 +928,8 @@ writetable(T, fullFilePath);
 
 %[i AICc part1 part2 numparams]];
 
-T = array2table(AICcs);
-T.Properties.VariableNames(1:5) = {'time','AICc','AICc part1','AICc part2','numparams'};
+if ~exist('nEff','var'), nEff = NaN; end
+T = quantdiffAICcTable(AICcs,method1,nEff);
 %writetable(T,strcat('./output/AICc-model_name-',model.name,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 fileName = strcat('AICc-','model_name-',model.name,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv');

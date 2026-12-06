@@ -659,7 +659,9 @@ for i=tstart1:1:tend1  %rolling window analysis
         % observation noise), which is also the distribution whose median and
         % quantiles are saved and plotted. forecast1 (noise-free bootstrap
         % trajectories) is kept only as the model_median column of the Forecast CSV.
-        [RMSECS_model1, MSECS_model1, MAECS_model1,  PICS_model1, MISCS_model1, RMSEFS_model1, MSEFS_model1, MAEFS_model1, PIFS_model1, MISFS_model1]=computeforecastperformance(data1(:,[1 j+1]),datalatest(:,[1 j+1]),forecast2,forecast2,forecastingperiod);
+        median1=median(forecast2,2);
+        median1(median1<0)=0;
+        [RMSECS_model1, MSECS_model1, MAECS_model1,  PICS_model1, MISCS_model1, RMSEFS_model1, MSEFS_model1, MAEFS_model1, PIFS_model1, MISFS_model1]=computeforecastperformance(data1(:,[1 j+1]),datalatest(:,[1 j+1]),median1,forecast2,forecastingperiod);
 
         [WISC_model1,WISFS_model1]=computeWIS(data1(:,[1 j+1]),datalatest(:,[1 j+1]),forecast2,forecastingperiod)
 
@@ -714,8 +716,7 @@ for i=tstart1:1:tend1  %rolling window analysis
         UB1 = max(quantile(forecast2', 0.975)', 0);
         LB1 = max(quantile(forecast2', 0.025)', 0);
 
-        median1=max(median(forecast2,2),0);          % predictive median, clipped at 0 like LB1/UB1; this is the curve MAE/MSE score
-        model_median1=max(median(forecast1,2),0);    % noise-free bootstrap median, saved for reference only
+        model_median1=median(forecast1,2);    % noise-free bootstrap median, saved for reference only
 
         if printscreen1
 
@@ -793,6 +794,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         T = array2table(forecastdata);
         T.Properties.VariableNames(1:6) = {'time','data','median','LB','UB','model_median'};
+        T=addForecastMedians(T,model_median1,false);
         %writetable(T,strcat('./output/Forecast-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-tstart-',num2str(i),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
         fileName = strcat('Forecast-','model_name-',model.name,'-fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv');
@@ -1219,8 +1221,7 @@ writetable(T, fullFilePath);
 
 %[i AICc part1 part2 numparams]];
 
-T = array2table(AICcs);
-T.Properties.VariableNames(1:5) = {'time','AICc','AICc part1','AICc part2','numparams'};
+T = quantdiffAICcTable(AICcs,method1,nEff);
 %writetable(T,strcat('./output/AICc-model_name-',model.name,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv'))
 
 fileName=strcat('AICc-model_name-',model.name,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-',num2str(forecastingperiod),'-',caddisease,'-',datatype,'.csv');

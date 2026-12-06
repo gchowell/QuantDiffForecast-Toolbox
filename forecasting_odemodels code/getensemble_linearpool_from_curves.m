@@ -1,6 +1,6 @@
 function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_from_curves(weights1, varargin)
 % Weighted Predictive Distribution Ensemble (Exact Empirical Linear Pool).
-%   - Inputs: K model matrices A1..AK, each T x M (same T, M), plus weights1.
+%   - Inputs: K model matrices A1..AK, each T x M_i (common T), plus weights1.
 %   - Internally computes per-model empirical quantiles at specified q-levels.
 %   - Forms F_ens(x) = sum_i w_i F_i(x) exactly from the empirical draws and
 %     evaluates the generalized inverse Q(p) = inf{x:F_ens(x) >= p}.
@@ -30,7 +30,7 @@ function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_fr
 %   'MaxIter'      Default 60. Retained for old calls but not used.
 %   'ClampNonneg'  Default true. If true, every draw is clamped before any
 %                  component or ensemble quantile is calculated.
-%   'Nens'         Optional number of trajectories in curvesEns. Default is M,
+%   'Nens'         Optional number of trajectories in curvesEns. Default is the smallest member draw count,
 %                  the number of trajectories in each input model. Set to zero
 %                  to return an empty curvesEns.
 %   'Seed'         Nonnegative integer seed for curvesEns. Default 1. A local
@@ -118,29 +118,30 @@ function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_fr
     end
 
     for i = 1:K
-        [Ti, Mi] = size(mats{i});
-        if Ti ~= T || Mi ~= M
+        Ti = size(mats{i},1);
+        if Ti ~= T
             error([mfilename ':ModelSizeMismatch'], ...
-                'All model matrices must have the same size T x M.');
+                'All model matrices must have the same number of time points.');
         end
         if ClampNonneg
             mats{i} = max(mats{i}, 0);
         end
     end
 
+    drawsPerModel = cellfun(@(c) size(c,2),mats);
     if isempty(Nens)
-        Nens = M;
+        Nens = min(drawsPerModel);
     else
         Nens = double(Nens);
     end
 
     % ----------- per-model empirical quantiles for diagnostics -----------
     Qmodels = cell(1, K);
-    equalDrawWeights = ones(1, M) / M;
     for i = 1:K
+        equalDrawWeights = ones(1,drawsPerModel(i))/drawsPerModel(i);
         Qi = zeros(T, numel(qlevels));
         for t = 1:T
-            Qi(t,:) = weighted_empirical_quantiles( ...
+            Qi(t,:) = qdfWeightedEmpiricalQuantiles( ...
                 mats{i}(t,:), equalDrawWeights, qlevels);
         end
         Qmodels{i} = Qi;
@@ -156,10 +157,9 @@ function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_fr
     pooledWeights = cell(1, numel(activeModels));
     for a = 1:numel(activeModels)
         i = activeModels(a);
-        pooledWeights{a} = repmat(weightsNormalized(i) / M, 1, M);
+        pooledWeights{a} = repmat(weightsNormalized(i) / drawsPerModel(i), 1, drawsPerModel(i));
     end
     pooledWeights = [pooledWeights{:}];
-    pooledWeights = pooledWeights / sum(pooledWeights);
 
     Qall = zeros(T, numel(allProbs));
     for t = 1:T
@@ -169,7 +169,7 @@ function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_fr
             pooledValues{a} = mats{i}(t,:);
         end
         pooledValues = [pooledValues{:}];
-        Qall(t,:) = weighted_empirical_quantiles( ...
+        Qall(t,:) = qdfWeightedEmpiricalQuantiles( ...
             pooledValues, pooledWeights, allProbs);
     end
 
@@ -205,8 +205,8 @@ function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_fr
             if isempty(locations)
                 continue;
             end
-            chosen = randi(stream, M, 1, numel(locations));
             modelIndex = activeModels(a);
+            chosen = randi(stream, drawsPerModel(modelIndex), 1, numel(locations));
             curvesEns(:, locations) = mats{modelIndex}(:, chosen);
             selectedIndices(locations) = chosen;
         end
@@ -222,7 +222,8 @@ function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_fr
     meta.ProbsOut = ProbsOut;
     meta.K = K;
     meta.T = T;
-    meta.M = M;
+    meta.M = M; % number of draws of the first member (legacy field)
+    meta.drawsPerModel = drawsPerModel;
     meta.Tol = Tol;
     meta.MaxIter = MaxIter;
     meta.TolUsed = false;
@@ -247,32 +248,6 @@ function [Qens, forecast1, Qmodels, meta, curvesEns] = getensemble_linearpool_fr
 end
 
 % ============================== helpers ================================
-
-function q = weighted_empirical_quantiles(values, sampleWeights, probs)
-% Generalized-inverse quantiles of a weighted empirical distribution.
-
-    values = double(values(:));
-    sampleWeights = double(sampleWeights(:));
-
-    [sortedValues, order] = sort(values, 'ascend');
-    sortedWeights = sampleWeights(order);
-    sortedWeights = sortedWeights / sum(sortedWeights);
-    cumulativeWeights = cumsum(sortedWeights);
-    cumulativeWeights(end) = 1; % protect p=1 from floating-point drift
-
-    q = zeros(1, numel(probs));
-    for j = 1:numel(probs)
-        probability = probs(j);
-        if probability <= 0
-            index = 1;
-        elseif probability >= 1
-            index = numel(sortedValues);
-        else
-            index = find(cumulativeWeights >= probability, 1, 'first');
-        end
-        q(j) = sortedValues(index);
-    end
-end
 
 function tf = is_probability_grid(x)
     tf = isnumeric(x) && isvector(x) && ~isempty(x) && isreal(x) && ...

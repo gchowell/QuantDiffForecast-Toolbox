@@ -99,7 +99,7 @@ end
 
 % Baselines on the quick-start targets: no fitting, deterministic for a given seed.
 calib0 = data(1:W0, :);
-Bflat  = summarizeDraws(baselineForecast(calib0, H, 'flat',  6000, 1), calib0, data, H);
+Bflat  = summarizeDraws(baselineForecast(calib0, H, 'flat_legacy',  6000, 1), calib0, data, H);
 Btrend = summarizeDraws(baselineForecast(calib0, H, 'trend', 6000, 1), calib0, data, H);
 
 close all
