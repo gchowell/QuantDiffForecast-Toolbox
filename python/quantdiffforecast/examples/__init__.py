@@ -26,7 +26,7 @@ def _flu(method1, dist1, B, LB, UB, initial, composite=R0s, forecast=True, name=
     params = Params(label=_SEIR_LABELS, LB=LB, UB=UB, initial=initial, fixed=[0, 1, 1, 1],
                     fixI0=1, composite=composite, composite_name="R_0", extra0=None,
                     **{**_OPTIM, "optimOptions": optimOptions})
-    return Options(cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
+    return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
                    method1=method1, dist1=dist1, numstartpoints=numstartpoints, B=B,
                    model=Model(SEIR1, model_name), params=params, vars=_seir_vars(initial[3]),
                    windowsize1=17, tstart1=1, tend1=1, printscreen1=printscreen1,
@@ -95,7 +95,7 @@ def options_forecast_SEIR_flu1918_IC():
                 # MATLAB: @(p,x0,vars) [p(4)-p(5)-x0/p(2)-vars.window.priorCum, x0/p(2), p(5), vars.window.priorCum, x0]
                 initialFcn=lambda p, x0, v: [p[3] - p[4] - x0 / p[1] - v.window.priorCum[0],
                                              x0 / p[1], p[4], v.window.priorCum[0], x0])
-    return Options(cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
+    return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
                    method1=3, dist1=3, numstartpoints=10, B=300,
                    model=Model(SEIR1, "SEIR model IC"), params=params, vars=vars,
                    windowsize1=17, tstart1=1, tend1=1, printscreen1=True, getperformance=True,
@@ -109,7 +109,7 @@ def options_fit_SEIR_flu1918_PL_C():
                     composite=R0s, composite_name="R_0")
     vars = _seir_vars(550000)
     vars.initialFcn = lambda p, x0, v: [p[3] - 4, 0, 4, 0, x0]
-    return Options(cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
+    return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
                    method1=3, dist1=3, numstartpoints=10, B=300, model=Model(SEIR1, "SEIR model"),
                    params=params, vars=vars, windowsize1=17, name="options_fit_SEIR_flu1918_PL_C")
 
@@ -117,7 +117,7 @@ def options_fit_SEIR_flu1918_PL_C():
 # --- phenomenological models on the 1918 series ------------------------------
 def options_forecast_EXP_flu1918_dist1_3():
     params = Params(label=["r"], LB=[0], UB=[10], initial=[0.18], fixed=[0], fixI0=1, **_OPTIM)
-    return Options(cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
+    return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
                    method1=3, dist1=3, numstartpoints=10, B=300, model=Model(EXP, "EXP model"),
                    params=params, vars=Vars(["C"], [5], [0], [1]), windowsize1=17,
                    forecastingperiod=10, name="options_forecast_EXP_flu1918_dist1_3")
@@ -126,7 +126,7 @@ def options_forecast_EXP_flu1918_dist1_3():
 def options_forecast_GGM_flu1918():
     params = Params(label=["r", "p"], LB=[0, 0], UB=[10, 1], initial=[0.18, 0.9], fixed=[0, 0],
                     fixI0=0, **{**_OPTIM, "logscale": False})
-    return Options(cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
+    return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
                    method1=0, dist1=0, numstartpoints=10, B=300, model=Model(GGM, "GGM"),
                    params=params, vars=Vars(["C"], [5], [0], [1]), windowsize1=17,
                    forecastingperiod=10, name="options_forecast_GGM_flu1918")

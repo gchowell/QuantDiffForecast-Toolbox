@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import os
 import re
-import warnings
 
 import numpy as np
 import pandas as pd
 
-from .baseline import baseline_forecast
+from .weight_rules import ensemble_weight_rule, relative_wis_weights, write_ensemble_weights
+
+from .baseline import baseline_forecast, empirical_targets
 from .config import Options
 from .runners import forecast_npz_name, load_forecast, run_forecasting
-from .scoring import forecast_scores, scores_from_quantiles
+from .scoring import QUANTILE_NAMES, compute_quantiles, forecast_scores, scores_from_quantiles, wis_from_quantiles
 
 LEVELS_Q = np.concatenate([[0.01, 0.025], np.round(np.arange(0.05, 0.951, 0.05), 2), [0.975, 0.99]])
 
@@ -57,8 +58,10 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     else:
         tends = np.full(nW, tend) if np.isscalar(tend) else np.asarray(tend)
     baseline = baseline.lower()
-    if baseline not in ("flat", "trend", "none"):
-        raise ValueError("'baseline' must be 'flat', 'trend' or 'none'.")
+    if baseline not in ("flat", "flat_legacy", "trend", "none"):
+        raise ValueError("'baseline' must be 'flat', 'flat_legacy', 'trend' or 'none'.")
+    if baseline == "flat" and aggregate == 1 and any(o.baseline_window != options_list[0].baseline_window for o in options_list):
+        raise ValueError("Models scored together must share the baseline window.")
     nH = horizon // aggregate
     if nH < 1:
         raise ValueError(f"'aggregate' = {aggregate} is longer than the horizon ({horizon} steps).")
@@ -67,11 +70,12 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     AE, SE, C50, C95, WIS, WISL, MED = (np.full(shape, np.nan) for _ in range(7))
     OBS = np.full((nW, nH), np.nan)
     WISB = np.full((nW, nH), np.nan)
+    used_windows = np.zeros(nW, dtype=int)
     ORIGIN = np.full(nW, np.nan)
     files = [[None] * K for _ in range(nW)]
     for w in range(nW):
         tstart, W = int(windows[w, 0]), int(windows[w, 1])
-        obsRef, baseDraws = None, None
+        obsRef, baseDraws, target_draws = None, None, None
         for k, o in enumerate(options_list):
             fpath = _forecast_path(o, fit_index, tstart, int(tends[w]), W, horizon)
             if not os.path.isfile(fpath) and run and tends[w] == tstart:
@@ -94,16 +98,18 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
             if k == 0:
                 obsRef = obs[:nCmp]
                 ORIGIN[w] = obs[nCalib - 1, 0]
-                if baseline != "none":
+                if baseline == "flat":
+                    _, target_draws, used_windows[w] = empirical_targets(calib[:, 1], horizon, o.baseline_window, aggregate)
+                elif baseline != "none":
                     baseDraws, _ = baseline_forecast(calib, horizon, baseline,
                                                      F["forecast2"].shape[1], seed)
             elif nCalib != W or not np.array_equal(obs[:nCmp], obsRef):
                 raise ValueError(f"quantdiffCompareForecasts:data - {labels[k]} was fitted to "
                                  f"different data than {labels[0]}.")
             S = forecast_scores(F["forecast2"], obs, nCalib, horizon, aggregate=aggregate,
-                                baseline_draws=baseDraws)
+                                baseline_draws=baseDraws, baseline_target_draws=target_draws)
             T = S["perHorizon"]
-            if baseDraws is not None:
+            if k == 0 and baseline != "none":
                 WISB[w] = T["WIS_baseline"]
             OBS[w] = T["observed"]
             MED[w, :, k], AE[w, :, k], SE[w, :, k] = T["median"], T["abs_error"], T["sq_error"]
@@ -120,7 +126,16 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     per = pd.DataFrame(rows, columns=["model", "tstart", "windowsize", "origin_time", "horizon",
                                       "observed", "median", "abs_error", "sq_error", "cover50",
                                       "cover95", "WIS", "WIS_log", "WIS_baseline"])
-    per["relWIS"] = per["WIS"] / per["WIS_baseline"]
+    if baseline == "flat":
+        per["baseline_window"] = np.tile(np.repeat(used_windows, nH), K)
+    per["relWIS"] = per["WIS"] / per["WIS_baseline"].where(per["WIS_baseline"] > 0)
+
+    # Each contiguous block contains one model and one forecast origin.
+    h = np.arange(1, nH + 1)
+    for field in ("WIS", "WIS_baseline"):
+        values = per[field].to_numpy().reshape(-1, nH)
+        per[field + "_at_lead"] = per[field]
+        per[field + "_through_lead"] = (np.cumsum(values, axis=1) / h).ravel()
 
     common = np.all(np.isfinite(WIS), axis=2)
     if baseline != "none":
@@ -134,7 +149,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
         ae, se, c50, c95, wis, wisl, wisb = (a.ravel()[use] for a in (ae, se, c50, c95, wis, wisl, wisb))
         wb = np.mean(wisb)
         return [ae.mean(), np.sqrt(se.mean()), 100 * c50.mean(), 100 * c95.mean(), wis.mean(),
-                wisl.mean(), wb, wis.mean() / wb, n]
+                wisl.mean(), wb, wis.mean() / wb if wb > 0 else np.nan, n]
     cols = ["MAE", "RMSE", "coverage50", "coverage95", "WIS", "WIS_log", "WIS_baseline", "relWIS"]
     by = [[labels[k], h + 1] + means(AE[:, h, k], SE[:, h, k], C50[:, h, k], C95[:, h, k],
                                       WIS[:, h, k], WISL[:, h, k], WISB[:, h], common[:, h])
@@ -164,8 +179,13 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
 # ---------------------------------------------------------------------------
 def ensemble_weights(weight_type1, AICcs=None, WISCs=None):
     """-1 equal; 0/1 Akaike; 2 inverse calibration WIS; 3 softmax calibration WIS."""
+    weight_type1, canonical_rule = ensemble_weight_rule(weight_type1)
     A = np.asarray([] if AICcs is None else AICcs, float).ravel()
-    Wc = np.asarray([] if WISCs is None else WISCs, float).ravel()
+    scores = np.asarray([] if WISCs is None else WISCs)
+    if weight_type1 in (2, 3) and (not np.issubdtype(scores.dtype, np.number) or np.iscomplexobj(scores)
+                                     or scores.ndim > 2 or (scores.ndim == 2 and 1 not in scores.shape)):
+        raise ValueError("ensembleWeights:WIS - Expected a real vector of calibration WIS values.")
+    Wc = scores.ravel()
     if weight_type1 == -1:
         K = max(A.size, Wc.size)
         if K == 0:
@@ -176,27 +196,26 @@ def ensemble_weights(weight_type1, AICcs=None, WISCs=None):
             raise ValueError("ensembleWeights:AICc - Akaike weights need finite AICc values.")
         vals, rule = np.exp(-(A - A.min()) / 2), "Akaike"
     elif weight_type1 in (2, 3):
-        if Wc.size == 0:
-            raise ValueError("ensembleWeights:WIS - WIS-based weights need the calibration WIS.")
-        if np.any(~np.isfinite(Wc) | (Wc <= 0)):
-            warnings.warn("ensembleWeights:wis - Non-finite or non-positive calibration WIS; "
-                          "using equal weights.")
-            vals, rule = np.ones(Wc.size), "equal (WIS fallback)"
-        elif weight_type1 == 2:
-            vals, rule = 1 / Wc, "inverse WIS"
-        else:
-            vals, rule = np.exp(-Wc / np.median(Wc)), "softmax WIS"
+        if (Wc.size == 0 or (A.size and A.size != Wc.size) or np.any(~np.isfinite(Wc) | (Wc <= 0))):
+            raise ValueError("ensembleWeights:WIS - Each selected member needs a finite, positive calibration WIS.")
+        vals = relative_wis_weights(Wc.astype(float), weight_type1)
+        rule = "inverse WIS" if weight_type1 == 2 else "softmax WIS"
     else:
         raise ValueError(f"ensembleWeights:type - weight_type1 must be -1, 0, 1, 2 or 3 (got {weight_type1}).")
-    return vals / vals.sum(), {"rule": rule, "raw": vals, "weight_type1": weight_type1}
+    return vals / vals.sum(), {"rule": rule, "raw": vals, "weight_type1": weight_type1, "weight_rule": canonical_rule}
 
 
 def _weighted_quantiles(values, weights, probs):
     """Exact weighted empirical quantile inf{x : F(x) >= p}; values T x n."""
     order = np.argsort(values, axis=1, kind="stable")
     sv = np.take_along_axis(values, order, axis=1)
-    cw = np.cumsum(weights[order] / weights.sum(), axis=1)
-    cw[:, -1] = 1.0
+    # Pairwise prefix sums keep long runs of small draw weights from moving a CDF boundary.
+    cw = weights[order].copy()
+    stride = 1
+    while stride < cw.shape[1]:
+        cw[:, stride:] = cw[:, stride:] + cw[:, :-stride]
+        stride *= 2
+    cw /= cw[:, -1:]
     out = np.empty((values.shape[0], len(probs)))
     for j, p in enumerate(probs):
         if p <= 0:
@@ -204,9 +223,19 @@ def _weighted_quantiles(values, weights, probs):
         elif p >= 1:
             idx = np.full(values.shape[0], values.shape[1] - 1)
         else:
-            idx = np.argmax(cw >= p, axis=1)
+            idx = np.argmax(cw >= p - 4*np.spacing(float(p)), axis=1)
         out[:, j] = sv[np.arange(values.shape[0]), idx]
     return out
+
+
+def _pooled_model_median(members, weights, n_rows):
+    """Inverse-CDF median of noise-free draws, preserving each member's mass."""
+    active = [(member, weight) for member, weight in zip(members, weights) if weight > 0]
+    if any("forecast1" not in member or not np.size(member["forecast1"]) for member, _ in active):
+        return np.full(n_rows, np.nan)
+    curves = [member["forecast1"] for member, _ in active]
+    mass = np.concatenate([np.full(c.shape[1], w / c.shape[1]) for c, (_, w) in zip(curves, active)])
+    return _weighted_quantiles(np.hstack(curves), mass, [0.5])[:, 0]
 
 
 def linear_pool(weights, curves, probs_out=(0.5, 0.025, 0.975), clamp_nonneg=True, Nens=None, seed=1):
@@ -221,19 +250,20 @@ def linear_pool(weights, curves, probs_out=(0.5, 0.025, 0.975), clamp_nonneg=Tru
     K = len(curves)
     if w.size != K:
         raise ValueError("weights length must equal the number of model matrices.")
-    if w.sum() <= 0 or abs(w.sum() - 1) > 1e-8:
+    if np.any(~np.isfinite(w) | (w < 0)) or abs(w.sum() - 1) > 1e-8:
         raise ValueError("weights must sum to one (tolerance 1e-8).")
     mats = [np.maximum(np.asarray(c, float), 0) if clamp_nonneg else np.asarray(c, float) for c in curves]
-    T, M = mats[0].shape
-    if any(m.shape != (T, M) for m in mats):
-        raise ValueError("All model matrices must have the same size T x M.")
+    T = mats[0].shape[0]
+    if any(m.ndim != 2 or m.shape[0] != T or m.shape[1] == 0 for m in mats):
+        raise ValueError("Model matrices must share a time grid and each contain at least one draw.")
+    counts = [m.shape[1] for m in mats]
     active = np.where(w > 0)[0]
     pooled = np.hstack([mats[i] for i in active])
-    pw = np.concatenate([np.full(M, w[i] / M) for i in active])
+    pw = np.concatenate([np.full(counts[i], w[i] / counts[i]) for i in active])
     probs_out = np.asarray(probs_out, float)
     Qens = _weighted_quantiles(pooled, pw, probs_out)
     forecast1 = _weighted_quantiles(pooled, pw, [0.5, 0.025, 0.975])
-    Nens = M if Nens is None else int(Nens)
+    Nens = min(counts) if Nens is None else int(Nens)
     curvesEns = None
     if Nens > 0:
         rs = np.random.RandomState(int(seed))
@@ -246,7 +276,7 @@ def linear_pool(weights, curves, probs_out=(0.5, 0.025, 0.975), clamp_nonneg=Tru
         for a, i in enumerate(active):
             loc = np.where(lab == a)[0]
             if loc.size:
-                chosen = np.minimum(np.ceil(rs.random_sample(loc.size) * M).astype(int), M) - 1
+                chosen = np.minimum(np.ceil(rs.random_sample(loc.size) * counts[i]).astype(int), counts[i]) - 1
                 curvesEns[:, loc] = mats[i][:, chosen]
     return Qens, forecast1, curvesEns
 
@@ -260,14 +290,17 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
     window and horizon. Returns a dict with weights, member and ensemble scores
     and the relative WIS against the flat and trend baselines.
     """
+    weight_type1, canonical_rule = ensemble_weight_rule(weight_type1)
     K = len(options_list)
     if len(model_names) != K:
         raise ValueError("model_names must have one entry per options object.")
+    if any(o.baseline_window != options_list[0].baseline_window for o in options_list):
+        raise ValueError("Ensemble members must share the baseline window.")
     cps = np.atleast_1d(calibrationperiods).astype(int)
     nW = cps.size
     outdir = options_list[0].outdir()
     R = {"calibrationperiods": cps, "members": list(model_names), "weight_type1": weight_type1,
-         "rule": "", "weights": np.full((nW, K), np.nan), "AICcs": np.full((nW, K), np.nan),
+         "rule": "", "weight_rule": canonical_rule, "weights": np.full((nW, K), np.nan), "AICcs": np.full((nW, K), np.nan),
          "performanceC_models": np.full((nW, 4, K), np.nan),
          "performanceF_models": np.full((nW, 4, K), np.nan),
          "performanceC_ens": np.full((nW, 4), np.nan), "performanceF_ens": np.full((nW, 4), np.nan),
@@ -291,14 +324,10 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
         Ms = [c.shape[1] for c in curves]
         if len({c.shape[0] for c in curves}) != 1:
             raise ValueError("run_ensemble:grid - Members have different forecast lengths.")
-        if len(set(Ms)) != 1:
-            warnings.warn(f"run_ensemble:draws - Members have different numbers of draws; "
-                          f"truncating to {min(Ms)}.")
-            curves = [c[:, :min(Ms)] for c in curves]
         weights1, winfo = ensemble_weights(weight_type1, AICc, WISC)
         R["weights"][wi] = weights1
         R["rule"] = winfo["rule"]
-        NensW = curves[0].shape[1] if Nens is None else Nens
+        NensW = min(Ms) if Nens is None else Nens
         Qens, forecast1, curvesEns = linear_pool(weights1, curves, LEVELS_Q, Nens=NensW, seed=seed)
         data1 = S[0]["data1"][:, [0, fit_index + 1]]
         datalatest = S[0]["datalatest"][:, [0, fit_index + 1]]
@@ -313,7 +342,8 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
         if hasF:
             R["performanceF_ens"][wi] = perfF_e[-1, 1:5]
         for k in range(K):
-            Qk, _, _ = linear_pool([1.0], [curves[k]], LEVELS_Q, Nens=0)
+            qc, qf, _ = compute_quantiles(data1, S[k]["forecast2"], forecastingperiod)
+            Qk = np.vstack([qc, qf])
             pc, pf = scores_from_quantiles(Qk, LEVELS_Q, datalatest, nCalib, forecastingperiod)
             R["performanceC_models"][wi, :, k] = pc
             if pf is not None:
@@ -329,29 +359,45 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
             tv, dA = np.concatenate([tv, pad]), np.concatenate([dA, pad])
         ftab = pd.DataFrame({"time": tv[:nF], "data": dA[:nF], "median": forecast1[:, 0],
                              "LB": forecast1[:, 1], "UB": forecast1[:, 2]})
+        ftab["model_median"] = _pooled_model_median(S, weights1, nF)
+        ftab["predictive_median"] = forecast1[:, 0]
+        ftab["point_forecast"] = ftab["predictive_median"]
+        ftab["point_score_uses_model_median"] = 0
         ftab.to_csv(os.path.join(outdir, "Forecast" + sfx), index=False)
+        pd.DataFrame(Qens, columns=QUANTILE_NAMES).to_csv(os.path.join(outdir, "quantile" + sfx), index=False)
         R["forecast"][wi] = ftab
+        write_ensemble_weights(os.path.join(outdir, "ensemble-weights" + sfx), model_names, weight_type1, weights1, AICc, WISC)
         ctab = pd.DataFrame([[W, *perfC_e, *weights1]],
                             columns=["Calibrationperiod", "MAE", "MSE", "Coverage 95%PI", "WIS"]
                             + [f"w_{re.sub(r'[^0-9a-zA-Z_]', '_', n)}" for n in model_names])
         ctab.to_csv(os.path.join(outdir, "performance-calibration" + sfx), index=False)
         if hasF:
-            calib = datalatest[:nCalib]
+            calib = data1
             WISb = {}
             for bt in ("flat", "trend"):
+                if bt == "flat":
+                    bd, info = baseline_forecast(calib, forecastingperiod, window=options_list[0].baseline_window)
+                    WISb[bt] = forecast_scores(bd, datalatest, nCalib, forecastingperiod)["cumulative"]["WIS"].to_numpy()
+                    continue
                 bd, _ = baseline_forecast(calib, forecastingperiod, bt, NensW, seed)
                 Qb, _, _ = linear_pool([1.0], [bd], LEVELS_Q, Nens=0)
                 _, pfb = scores_from_quantiles(Qb, LEVELS_Q, datalatest, nCalib, forecastingperiod)
                 WISb[bt] = pfb[:, 4]
             R["WIS_baselines"][wi] = [WISb["flat"][-1], WISb["trend"][-1]]
-            R["relWIS_ens"][wi] = perfF_e[-1, 4] / R["WIS_baselines"][wi]
+            denominators = np.column_stack((WISb["flat"], WISb["trend"]))
+            denominators[denominators <= 0] = np.nan
+            R["relWIS_ens"][wi] = perfF_e[-1, 4] / denominators[-1]
             for k in range(K):
-                R["relWIS_models"][wi, k] = R["performanceF_models"][wi, 3, k] / R["WIS_baselines"][wi]
+                R["relWIS_models"][wi, k] = R["performanceF_models"][wi, 3, k] / denominators[-1]
             perfF = np.column_stack([perfF_e, WISb["flat"], WISb["trend"],
-                                     perfF_e[:, 4] / WISb["flat"], perfF_e[:, 4] / WISb["trend"]])
+                                     perfF_e[:, 4, None] / denominators])
             ptab = pd.DataFrame(perfF, columns=["Horizon", "MAE", "MSE", "Coverage 95%PI", "WIS",
                                                 "WIS_baseline_flat", "WIS_baseline_trend",
                                                 "relWIS_flat", "relWIS_trend"])
+            ptab["baseline_window"] = info["window"]
+            rows = slice(nCalib, nCalib + forecastingperiod)
+            ptab["WIS_at_lead"] = wis_from_quantiles(Qens[rows], datalatest[rows, 1], LEVELS_Q)
+            ptab["WIS_through_lead"] = perfF_e[:, 4]
             ptab.to_csv(os.path.join(outdir, "performance-forecasting" + sfx), index=False)
             R["performanceF_ens_byhorizon"][wi] = ptab
         if plot:

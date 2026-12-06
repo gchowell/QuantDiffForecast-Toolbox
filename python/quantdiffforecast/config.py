@@ -131,6 +131,7 @@ class Options:
     input_dir: Optional[str] = None
     output_dir: Optional[str] = None
     name: str = ""                    # label of the options set (like func2str)
+    baseline_window: int = 1           # averaging window for empirical persistence
 
     def copy(self, **changes) -> "Options":
         o = copy.deepcopy(self)

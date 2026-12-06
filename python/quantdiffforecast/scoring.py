@@ -25,16 +25,15 @@ def mquantile(x, p, axis=None):
     return np.quantile(np.asarray(x, dtype=float), p, axis=axis, method="hazen")
 
 
-def _wis_rows(D, y):
-    """Vectorized WIS for rows of draws D (n x M) and observations y (n)."""
-    K = WIS_ALPHAS.size
-    lo = np.maximum(mquantile(D, WIS_ALPHAS / 2, axis=1).T, 0)        # n x K
-    hi = np.maximum(mquantile(D, 1 - WIS_ALPHAS / 2, axis=1).T, 0)
-    med = mquantile(D, 0.5, axis=1)
-    yy = y[:, None]
-    IS = (hi - lo) + (2 / WIS_ALPHAS) * (lo - yy) * (yy < lo) + (2 / WIS_ALPHAS) * (yy - hi) * (yy > hi)
-    wis = (0.5 * np.abs(y - med) + np.sum((WIS_ALPHAS / 2) * IS, axis=1)) / (K + 0.5)
-    return wis, med
+def wis_from_quantiles(quantiles, observed, levels=ALPHA_QUANTILES):
+    """Per-target WIS from the 23 issued quantiles, using twice the mean quantile loss."""
+    q = np.asarray(quantiles, dtype=float)
+    y = np.asarray(observed, dtype=float).reshape(-1, 1)
+    levels = np.asarray(levels, dtype=float).reshape(-1)
+    if levels.size != 23 or q.shape != (y.size, levels.size):
+        raise ValueError("Expected one row of 23 quantiles per observation.")
+    error = y - q
+    return 2 * np.mean((levels - (error < 0)) * error, axis=1)
 
 
 def compute_forecast_performance(data1, datalatest, curves1, curves2, forecastingperiod):
@@ -81,27 +80,31 @@ def compute_wis(data1, datalatest, curves2, forecastingperiod):
     """computeWIS: (mean calibration WIS, array [h, mean WIS over leads 1..h])."""
     tf2 = data1.shape[0]
     datac = datalatest[:tf2, 1]
-    wisc, _ = _wis_rows(curves2[:tf2, :], datac)
-    WISC = float(np.mean(wisc))
+    scorable = datalatest.shape[0] >= tf2 + forecastingperiod
+    qc, qf, _ = compute_quantiles(data1, curves2, forecastingperiod if scorable else 0)
+    WISC = float(np.mean(wis_from_quantiles(qc, datac)))
     WISFS = np.zeros((0, 2))
     if forecastingperiod > 0:
         if datalatest.shape[0] < tf2 + forecastingperiod:
             warnings.warn("forecasting period is too long to evaluate with available data")
             return WISC, WISFS
-        wisf, _ = _wis_rows(curves2[tf2:tf2 + forecastingperiod, :],
-                            datalatest[tf2:tf2 + forecastingperiod, 1])
+        wisf = wis_from_quantiles(qf, datalatest[tf2:tf2 + forecastingperiod, 1])
         h = np.arange(1, forecastingperiod + 1)
         WISFS = np.column_stack([h, np.cumsum(wisf) / h])
     return WISC, WISFS
 
 
+def _issued_quantiles(draws):
+    return np.maximum(mquantile(draws, ALPHA_QUANTILES, axis=1).T, 0)
+
+
 def compute_quantiles(data1, curves2, forecastingperiod):
     """computeQuantiles: 23 quantiles (clipped at 0) for calibration and forecast rows."""
     tf2 = data1.shape[0]
-    qc = np.maximum(mquantile(curves2[:tf2, :], ALPHA_QUANTILES, axis=1).T, 0)
+    qc = _issued_quantiles(curves2[:tf2, :])
     qf = np.zeros((forecastingperiod, ALPHA_QUANTILES.size))
     if forecastingperiod > 0:
-        qf = np.maximum(mquantile(curves2[tf2:tf2 + forecastingperiod, :], ALPHA_QUANTILES, axis=1).T, 0)
+        qf = _issued_quantiles(curves2[tf2:tf2 + forecastingperiod, :])
     return qc, qf, ALPHA_QUANTILES
 
 
@@ -109,19 +112,11 @@ def compute_quantiles(data1, curves2, forecastingperiod):
 # per-horizon scores (quantdiffForecastScores)
 # ---------------------------------------------------------------------------
 def _local_score(D, y):
-    K = WIS_ALPHAS.size
-    levels = np.concatenate([WIS_ALPHAS / 2, 1 - WIS_ALPHAS / 2, [0.5, 0.25, 0.75, 0.025, 0.975]])
-    q = mquantile(D, levels, axis=1).T                     # n x levels
-    L = np.maximum(q[:, :K], 0)
-    U = np.maximum(q[:, K:2 * K], 0)
-    med = q[:, 2 * K]
-    yy = y[:, None]
-    with np.errstate(invalid="ignore"):
-        IS = (U - L) + (2 / WIS_ALPHAS) * (L - yy) * (yy < L) + (2 / WIS_ALPHAS) * (yy - U) * (yy > U)
-        wis = (0.5 * np.abs(y - med) + np.sum((WIS_ALPHAS / 2) * IS, axis=1)) / (K + 0.5)
-        c50 = ((y >= np.maximum(q[:, 2 * K + 1], 0)) & (y <= np.maximum(q[:, 2 * K + 2], 0))).astype(float)
-        c95 = ((y >= np.maximum(q[:, 2 * K + 3], 0)) & (y <= np.maximum(q[:, 2 * K + 4], 0))).astype(float)
-    wis[~np.isfinite(y)] = np.nan
+    issued = _issued_quantiles(D)
+    wis = wis_from_quantiles(issued, y)
+    med = issued[:, 11]
+    c50 = ((y >= issued[:, 6]) & (y <= issued[:, 16])).astype(float)
+    c95 = ((y >= issued[:, 1]) & (y <= issued[:, 21])).astype(float)
     return wis, med, c50, c95
 
 
@@ -132,9 +127,10 @@ def _aggregate(F, k, nB):
     return F.reshape(nB, k, M).sum(axis=1)
 
 
-def forecast_scores(draws, datalatest, nCalib, horizon, aggregate=1, baseline_draws=None):
+def forecast_scores(draws, datalatest, nCalib, horizon, aggregate=1, baseline_draws=None, *, baseline_target_draws=None):
     """quantdiffForecastScores. Returns dict with DataFrames 'perHorizon' and
-    'cumulative' and a dict 'summary'."""
+    'cumulative' and a dict 'summary'. baseline_draws contains whole trajectories.
+    baseline_target_draws contains marginal samples for each already aggregated target."""
     draws = np.atleast_2d(np.asarray(draws, dtype=float))
     datalatest = np.atleast_2d(np.asarray(datalatest, dtype=float))
     k = int(aggregate)
@@ -165,7 +161,7 @@ def forecast_scores(draws, datalatest, nCalib, horizon, aggregate=1, baseline_dr
         wisLog, _, _, _ = _local_score(np.log1p(np.maximum(D, 0)), np.log1p(np.maximum(y, 0)))
     absErr = np.abs(y - med)
     sqErr = (y - med) ** 2
-    scored = np.isfinite(y)
+    scored = np.isfinite(y) & np.isfinite(med)
     c50[~scored] = np.nan
     c95[~scored] = np.nan
     wisLog[~scored] = np.nan
@@ -173,28 +169,48 @@ def forecast_scores(draws, datalatest, nCalib, horizon, aggregate=1, baseline_dr
                         "time_from": tFrom, "time_to": tTo, "observed": y, "median": med,
                         "abs_error": absErr, "sq_error": sqErr, "cover50": c50, "cover95": c95,
                         "WIS": wis, "WIS_log": wisLog})
-    if baseline_draws is not None:
+    if baseline_target_draws is not None:
+        if baseline_draws is not None:
+            raise ValueError("Supply either baseline trajectories or baseline target draws.")
+        baseline_target_draws = np.asarray(baseline_target_draws, dtype=float)
+        if baseline_target_draws.ndim != 2 or baseline_target_draws.shape[0] != nB:
+            raise ValueError("baseline_target_draws must have one row per scored target.")
+    elif baseline_draws is not None:
         bd = np.asarray(baseline_draws, dtype=float)
         if bd.shape[0] < nCalib + horizon:
             raise ValueError("quantdiffForecastScores:baseline - BaselineDraws too short.")
-        wisBase, _, _, _ = _local_score(_aggregate(bd[nCalib:nCalib + nB * k, :], k, nB), y)
+        baseline_target_draws = _aggregate(bd[nCalib:nCalib + nB * k, :], k, nB)
+    if baseline_target_draws is not None:
+        wisBase, _, _, _ = _local_score(baseline_target_draws, y)
         per["WIS_baseline"] = wisBase
-        per["relWIS"] = wis / wisBase
+        per["relWIS"] = wis / np.where(wisBase > 0, wisBase, np.nan)
     h = np.arange(1, nB + 1)
     cum = pd.DataFrame({"horizon": h, "MAE": np.cumsum(absErr) / h, "MSE": np.cumsum(sqErr) / h,
                         "coverage50": 100 * np.cumsum(c50) / h, "coverage95": 100 * np.cumsum(c95) / h,
                         "WIS": np.cumsum(wis) / h, "WIS_log": np.cumsum(wisLog) / h})
+
+    per["WIS_at_lead"] = wis
+    per["WIS_through_lead"] = cum["WIS"]
+    per["absolute_error_at_lead"] = absErr
+    per["MAE_through_lead"] = cum["MAE"]
+    per["squared_error_at_lead"] = sqErr
+    per["MSE_through_lead"] = cum["MSE"]
+    per["coverage95_pct_at_lead"] = 100 * c95
+    per["coverage95_pct_through_lead"] = cum["coverage95"]
+    if baseline_target_draws is not None:
+        per["WIS_baseline_at_lead"] = wisBase
+        per["WIS_baseline_through_lead"] = np.cumsum(wisBase) / h
 
     def m(a):
         return float(np.mean(a[scored])) if scored.any() else np.nan
     summary = {"nScored": int(scored.sum()), "MAE": m(absErr), "MSE": m(sqErr),
                "RMSE": float(np.sqrt(m(sqErr))), "coverage50": 100 * m(c50),
                "coverage95": 100 * m(c95), "WIS": m(wis), "WIS_log": m(wisLog)}
-    if baseline_draws is not None:
+    if baseline_target_draws is not None:
         both = scored & np.isfinite(per["WIS_baseline"].to_numpy())
         wb = float(np.mean(per["WIS_baseline"].to_numpy()[both])) if both.any() else np.nan
         summary["WIS_baseline"] = wb
-        summary["relWIS"] = float(np.mean(wis[both]) / wb) if both.any() else np.nan
+        summary["relWIS"] = float(np.mean(wis[both]) / wb) if wb > 0 else np.nan
     return {"perHorizon": per, "cumulative": cum, "summary": summary}
 
 
@@ -217,15 +233,13 @@ def scores_from_quantiles(Q, levels, datalatest, nCalib, horizon):
     nRows = min(nObs, nCalib + horizon)
     Qr = Q[:nRows]
     yr = y[:nRows]
-    m = Qr[:, iMed]
+    m = np.maximum(Qr[:, iMed], 0)
     absErr = np.abs(yr - m)
     sqErr = (yr - m) ** 2
     inside = ((yr >= np.maximum(Qr[:, iL95], 0)) & (yr <= np.maximum(Qr[:, iU95], 0))).astype(float)
-    L = np.maximum(Qr[:, iLo], 0)
-    U = np.maximum(Qr[:, iHi], 0)
-    yy = yr[:, None]
-    IS = (U - L) + (2 / WIS_ALPHAS) * (L - yy) * (yy < L) + (2 / WIS_ALPHAS) * (yy - U) * (yy > U)
-    wis = (0.5 * absErr + np.sum((WIS_ALPHAS / 2) * IS, axis=1)) / (WIS_ALPHAS.size + 0.5)
+    issued_columns = iLo + [iMed] + iHi[::-1]
+    issued = np.maximum(Qr[:, issued_columns], 0)
+    wis = wis_from_quantiles(issued, yr, levels[issued_columns])
     c = slice(0, nCalib)
     perfC = np.array([absErr[c].mean(), sqErr[c].mean(), 100 * inside[c].mean(), wis[c].mean()])
     perfF = None

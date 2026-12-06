@@ -73,6 +73,17 @@ def _safe_label(s):
 # ---------------------------------------------------------------------------
 # results containers
 # ---------------------------------------------------------------------------
+def aicc_table(rows, method1, n_eff):
+    """Report the full likelihood and parameter penalty alongside the legacy parts."""
+    aictab = pd.DataFrame(rows, columns=["time", "AICc", "AICc part1", "AICc part2", "numparams"])
+    # The legacy Gaussian and Laplace part2 values include likelihood constants.
+    offset = {0: n_eff * (np.log(2 * np.pi) + 1), 6: 2 * n_eff}.get(method1, 0)
+    aictab["neg2_log_likelihood"] = aictab["AICc part1"] + offset
+    k = aictab["numparams"]
+    aictab["complexity_penalty"] = 2 * k + 2 * k * (k + 1) / (n_eff - k - 1)
+    return aictab
+
+
 @dataclass
 class SeriesResult:
     fit_index: int                     # 0-based state position
@@ -83,7 +94,7 @@ class SeriesResult:
     forecast2: np.ndarray              # predictive draws (with observation noise)
     timevect1: np.ndarray
     timevect2: np.ndarray
-    forecast_table: pd.DataFrame       # time, data, median, LB, UB, model_median
+    forecast_table: pd.DataFrame       # observed data, limits, medians and the point forecast used for scoring
     performance_calibration: pd.DataFrame
     performance_forecasting: Optional[pd.DataFrame] = None
     scores_by_horizon: Optional[pd.DataFrame] = None
@@ -368,7 +379,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             forecast2 = forecast_model12[j * nF:(j + 1) * nF, :]
             d1 = data1[:, [0, j + 1]]
             dl = datalatest[:, [0, j + 1]]
-            perf = compute_forecast_performance(d1, dl, forecast2, forecast2, forecastingperiod)
+            med1 = np.maximum(np.median(forecast2, axis=1), 0)
+            perf = compute_forecast_performance(d1, dl, med1[:, None], forecast2, forecastingperiod)
             WISC, WISFS = compute_wis(d1, dl, forecast2, forecastingperiod)
             sfx = (f"model_name-{model.name}-fit_index-{vars.fit_index[j] + 1}-fixI0-{params.fixI0}"
                    f"-method-{method1}-dist-{dist1}-tstart-{i}-tend-{tend1}-calibrationperiod-"
@@ -379,12 +391,11 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                     "forecasting_horizon": np.arange(1, forecastingperiod + 1),
                     "MAE": perf["MAEF"][:, 1], "MSE": perf["MSEF"][:, 1],
                     "Coverage 95%PI": perf["PIF"][:, 1], "WIS": WISFS[:, 1]})
-                try:
-                    bd, _ = baseline_forecast(d1, forecastingperiod, "flat", forecast2.shape[1], 1)
-                except Exception:
-                    bd = None
-                scoresH = forecast_scores(forecast2, dl, nC, forecastingperiod,
+                bd, baseline_info = baseline_forecast(d1, forecastingperiod, window=opts.baseline_window)
+                scoresH = forecast_scores(forecast2, dl, len(d1), forecastingperiod,
                                           baseline_draws=bd)["perHorizon"]
+                scoresH["baseline_window"] = baseline_info["window"]
+                scoresH["baseline_point"] = baseline_info["point"]
                 if save:
                     perfF_tab.to_csv(os.path.join(outdir, "performance-forecasting-" + sfx), index=False)
                     scoresH.to_csv(os.path.join(outdir, "scores-byhorizon-" + sfx), index=False)
@@ -393,8 +404,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                                               "Coverage 95%PI", "WIS"])
             UB1 = np.maximum(mquantile(forecast2, 0.975, axis=1), 0)
             LB1 = np.maximum(mquantile(forecast2, 0.025, axis=1), 0)
-            med1 = np.maximum(np.median(forecast2, axis=1), 0)
-            mmed1 = np.maximum(np.median(forecast1, axis=1), 0)
+            mmed1 = np.median(forecast1, axis=1)
             if data_all.shape[0] >= nF:
                 tcol, dcol = timevect_all[:nF], data_all[:nF, j]
             else:
@@ -402,7 +412,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                 tcol = np.concatenate([timevect_all, pad])
                 dcol = np.concatenate([data_all[:, j], pad])
             ftab = pd.DataFrame({"time": tcol, "data": dcol, "median": med1, "LB": LB1, "UB": UB1,
-                                 "model_median": mmed1})
+                                 "model_median": mmed1, "predictive_median": med1,
+                                 "point_forecast": med1, "point_score_uses_model_median": 0})
             qc, qf, _ = compute_quantiles(d1, forecast2, forecastingperiod)
             qtab = pd.DataFrame(np.vstack([qc, qf]), columns=QUANTILE_NAMES)
             if save:
@@ -498,7 +509,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                             for w in windows],
                            columns=["time", "composite best fit", "composite 95% CI LB",
                                     "composite 95% CI UB", "composite SCI"])
-    aictab = pd.DataFrame(AICcs, columns=["time", "AICc", "AICc part1", "AICc part2", "numparams"])
+    aictab = aicc_table(AICcs, method1, nEffWindow)
     sfx = (f"-model_name-{model.name}-fixI0-{params.fixI0}-method-{method1}-dist-{dist1}-tstart-"
            f"{tstart1}-tend-{tend1}-calibrationperiod-{windowsize1}-horizon-{forecastingperiod}-"
            f"{caddisease}-{datatype}.csv")

@@ -18,7 +18,7 @@ To work on the code, or to run the tests and demos, install from a clone instead
 git clone https://github.com/gchowell/QuantDiffForecast-Toolbox.git
 cd QuantDiffForecast-Toolbox/python
 pip install -e ".[test]"
-python -m pytest -q         # 36 checks, about one minute
+python -m pytest -q         # 39 checks
 ```
 
 ## Quick start
@@ -58,7 +58,7 @@ CSV files with the MATLAB file names, `.npz` files (in place of `.mat`) and PNG 
 | Profile likelihood | `Run_ProfileLikelihood_ODEModel(opts, 1, 17, struct('paramIndex', 1))` | `q.run_profile_likelihood(opts, 1, 17, paramIndex=[0])` |
 | Compare models | `quantdiffCompareForecasts(models, windows, 10, 'Run', true)` | `q.compare_forecasts(models, windows, 10, run=True)` |
 | Ensemble | `run_ensemble(models, labels, -1, 17, 10, 'name')` | `q.run_ensemble(models, labels, -1, 17, 10, "name")` |
-| Baseline | `baselineForecast(calib, 10, 'flat', 6000, 1)` | `q.baseline_forecast(calib, 10, "flat", 6000, 1)` |
+| Daily empirical baseline (set `opts.baseline_window=7` for custom daily options) | `baselineForecast(calib, 10, 'flat', 200, [], [], 7)` | `q.baseline_forecast(calib, 10, window=7)` |
 | Score saved draws | `quantdiffForecastScores(draws, obs, 17, 10)` | `q.forecast_scores(draws, obs, 17, 10)` |
 | Simulate | `Run_simulate_ODEModel(opts, 30, 5)` | `q.run_simulate(opts, 30, 5, seed=1)` |
 | Parameter recovery | `Run_PracticalIdentifiability_ODEModel(opts, 30, 5, 20, [], dir)` | `q.run_practical_identifiability(opts, 30, 5, replicates=20, output_dir=dir)` |
@@ -139,7 +139,7 @@ Most lines translate mechanically. These nine places do not, and each one change
 
 **`fmincon` + `MultiStart` becomes a multi-start L-BFGS-B.** SciPy has no MultiStart, so `fit_model` loops over the same start points (Latin hypercube over the box plus jittered copies of the seed) and keeps the best local solution. Everything that makes the MATLAB optimizer robust is reproduced: free coordinates mapped to the unit box, optional log10 search, objective divided by its value at the seed, failed ODE solves ranked above every valid value, the rescale pass, the stationarity check, the Nelder–Mead polish and the confirmation step. The local solver itself was a judgment call. SciPy's SQP (`SLSQP`) has no step-size stopping rule like fmincon's `StepTolerance`, and on this finite-difference objective one bootstrap refit ran for 185,000 evaluations. L-BFGS-B reaches the same optima (objective values agreeing to six significant digits or better on six test problems) and stops reliably. `params.optimOptions = {"Algorithm": "SLSQP"}` selects SLSQP.
 
-**`quantile` is not `numpy.quantile`.** MATLAB's `quantile` places the sorted sample at probabilities (i − 0.5)/n. NumPy's default uses (i − 1)/(n − 1). Prediction limits, coverage and WIS all differ between the two. Every quantile in the package goes through `scoring.mquantile`, which is `np.quantile(..., method="hazen")`, the same rule as MATLAB. The ported score tests agree with the toolbox's reference values to 1e-8.
+**`quantile` is not `numpy.quantile`.** MATLAB's `quantile` places the sorted sample at probabilities (i − 0.5)/n. NumPy's default uses (i − 1)/(n − 1). Prediction limits, coverage and WIS all differ between the two. The scoring functions use `scoring.mquantile` with `method="hazen"`. The empirical baseline uses the same interpolation rule as the three companion toolboxes. The ported score tests agree with the toolbox's reference values to 1e-8.
 
 **Random numbers.** `rng(1, 'twister')` plus the global stream becomes a `numpy.random.Generator` passed explicitly (`seed=1`). `nbinrnd(r, p)` maps to `rng.negative_binomial(r, p)` with the same parameterization, `poissrnd` to `rng.poisson`, `normrnd` to `rng.normal`. Bootstrap datasets and predictive draws are generated in the parent process in a fixed order, and each refit gets its own child seed, so a run gives identical results with 1 or 8 workers. MATLAB and NumPy draw different numbers from the same seed, so bootstrap intervals agree statistically, not digit for digit.
 
@@ -187,7 +187,7 @@ MATLAB was not available where the port was written, so it was validated against
 | Window-specific model, 17 observations, mean WIS; coverage | about 280; 0 of 10 | 279.2; 0 of 10 |
 | 20 observations: window-specific vs quick start | about 150 vs 320 | 146.9 vs 316.8 |
 | Mean over three origins | about 181 vs 132 | 182.3 vs 130.1 |
-| WIS ratio to trend and flat baselines | 0.30 and 0.11 | 0.30 and 0.11 |
+| Historical WIS ratio to trend and flat_legacy baselines | 0.30 and 0.11 | 0.30 and 0.11 |
 | Coverage: least squares, Poisson, negative binomial | 2, 6, 7 of 10 | 2, 6, 7 of 10 |
 
 `tests/` holds these as 36 automated checks: the two MATLAB no-fit test files ported one to one, and end-to-end runs of every estimation method, rolling windows, two observed series, comparison, ensemble, profile likelihood, simulation and recovery. A direct MATLAB-versus-Python run on your machine is still worth doing, and `demos/05_compare_with_matlab.py` automates it. Run the quick start in MATLAB (do not call `plotForecast_ODEModel` first, because it rewrites the Forecast CSV), then point the script at MATLAB's output folder:

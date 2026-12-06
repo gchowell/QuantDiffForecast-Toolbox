@@ -79,7 +79,7 @@ disp(byLead(end, {'horizon','observed','median','abs_error','cover95','WIS'}))  
 disp(scores(end, :))   % days 1–10
 ```
 
-`median`, `LB` and `UB` summarize predicted observations (median and central 95% prediction interval). `model_median` summarizes the refitted model trajectories before observation noise is added. To view the figures, run `plotForecast_ODEModel(forecastOptions, 1, 1, 17, 10)` **after reading the CSV**. The plotter rewrites that file with the first five columns. The six-column table above remains available as `trajectory` in MATLAB. [Forecast runner](forecasting_odemodels%20code/Run_Forecasting_ODEModel.m) · [Forecast plotter](forecasting_odemodels%20code/plotForecast_ODEModel.m)
+`median`, `LB` and `UB` summarize predicted observations (median and central 95% prediction interval). `model_median` summarizes the refitted model trajectories before observation noise is added. The forecast plotter preserves both median columns. [Forecast runner](forecasting_odemodels%20code/Run_Forecasting_ODEModel.m) · [Forecast plotter](forecasting_odemodels%20code/plotForecast_ODEModel.m)
 
 ### Fit parameters without forecasting
 
@@ -141,11 +141,17 @@ For the 1918 example, $I(0)$ is estimated, $E(0)$ is approximated by the first d
 
 ### Read a forecast score
 
+Forecast trajectory CSVs include `predictive_median` (the issued 0.50 quantile after observation noise), `model_median` (before observation noise), and `point_forecast` (the value used for MAE, MSE and RMSE). The numeric flag `point_score_uses_model_median` is 1 for the model median and 0 for the predictive median. This toolbox uses the issued predictive median for single models and ensembles. Negative predictive medians are set to zero before point scoring. For older saved ensemble inputs missing noise-free draws, `model_median` is reported as NaN. To reproduce MAE and MSE through lead *h*, take the mean absolute and mean squared differences between `data` and `point_forecast` over forecast rows 1 through *h* after calibration.
+
+In the single-origin score table, `WIS_at_lead` scores the target at lead *h*. `WIS_through_lead` averages target scores from lead 1 through *h* for the same model and origin. Both use the 23 issued quantiles, including the median, after negative quantiles are set to zero. The table also reports absolute and squared error and 95% interval coverage for each target alongside their running means. Coverage is expressed as a percentage in the explicitly labeled columns. The flat reference has its own `WIS_baseline_at_lead` and `WIS_baseline_through_lead` columns. With aggregated targets, each lead denotes one block.
+
+Run the median regression with `testPointForecastMedians` in the MATLAB code directory. Run the WIS regression with `testIssuedWIS` in the MATLAB code directory or `python -m pytest tests/test_issued_wis.py` in the Python directory.
+
 With `getperformance = 1` and a fully observed forecast period, `Run_Forecasting_ODEModel` writes two score tables per fitted series and origin. WIS is the weighted interval score. Lower WIS indicates a better probabilistic forecast on the same targets.
 
 | Evaluation question | File | Interpretation of row 10 |
 | --- | --- | --- |
-| How accurate was the forecast **on day 10**? | `scores-byhorizon-*.csv` | The observed count, predictive median, absolute and squared error, and WIS for day 10. `cover50` and `cover95` are 0/1 indicators for that observation. |
+| How accurate was the forecast **on day 10**? | `scores-byhorizon-*.csv` | The observed count, issued median, absolute and squared error, and `WIS_at_lead` for day 10. `WIS_through_lead` averages the first ten targets. `cover50` and `cover95` are 0/1 indicators for that observation. |
 | How accurate were the forecasts **over days 1–10**? | `performance-forecasting-*.csv` | Mean absolute error (MAE), mean squared error (MSE), 95% prediction interval coverage (%) and mean WIS across the ten targets. The baseline comparison figure uses this cumulative WIS. |
 
 The per-horizon table also reports `WIS_log`, computed after clipping negative values to zero and transforming observations and draws with `log1p`. When the runner can generate a flat baseline, `WIS_baseline` gives its score and `relWIS` gives the model-to-baseline ratio. For a positive baseline WIS, a ratio below 1 favors the model. [Per-horizon scoring](forecasting_odemodels%20code/quantdiffForecastScores.m) · [Cumulative point scores](forecasting_odemodels%20code/computeforecastperformance.m) · [Cumulative WIS](forecasting_odemodels%20code/computeWIS.m)
@@ -172,7 +178,7 @@ The example reuses saved forecasts and runs any missing single-window forecasts.
 
 ### Baselines and forecast ensembles
 
-The flat baseline centers forecasts on the last calibration observation and samples historical changes. The trend baseline extrapolates a log-linear fit to the last seven observations by default. Select `'Baseline', 'flat'`, `'trend'` or `'none'` in the comparison above. For a single saved forecast, `quantdiffForecastScores` accepts the predictive draws (`forecast2`), the matching two-column observations (`[time, value]`), calibration length and horizon. Its optional `'BaselineDraws'` argument accepts draws from `baselineForecast`. [Baseline implementation](forecasting_odemodels%20code/baselineForecast.m)
+The flat baseline uses the trailing seven-observation mean for daily counts and the last observation for weekly or annual targets. For a custom options file set `params.baselineWindow` explicitly (default 1 for unlabeled time steps). Its 200 deterministic values per lead use symmetrized historical errors of that lead, clamped at zero. With fewer than five errors it borrows the longest eligible shorter lead, or reports unavailable interval scores. With `Aggregate > 1`, it uses complete block totals aligned to the origin and a window of one total. `flat_legacy` reproduces the older last-observation baseline with resampled increments. The trend baseline extrapolates a log-linear fit to the last seven observations by default. Select `'Baseline', 'flat'`, `'flat_legacy'`, `'trend'` or `'none'` in the comparison above. For a single saved forecast, `quantdiffForecastScores` accepts the predictive draws (`forecast2`), the matching two-column observations (`[time, value]`), calibration length and horizon. For custom scoring, `'BaselineDraws'` accepts joint trajectories. For an empirical baseline with aggregated targets, pass the second output of `qdfEmpiricalTargets(calib(:,2),horizon,window,aggregate,200)` as `'BaselineTargetDraws'`. [Baseline implementation](forecasting_odemodels%20code/baselineForecast.m)
 
 <details>
 <summary>Score a baseline directly for the quick-start forecast</summary>
@@ -180,7 +186,7 @@ The flat baseline centers forecasts on the last calibration observation and samp
 ```matlab
 data = load(fullfile('input', 'curve-flu1918SF.txt'));
 calib = data(1:17, :);
-baselineDraws = baselineForecast(calib, 10, 'flat', 6000, 1);
+baselineDraws = baselineForecast(calib, 10, 'flat', 200, [], [], 7);
 [~, baselineWIS] = computeWIS(calib, data, baselineDraws, 10);
 relativeWIS = scores.WIS(end) / baselineWIS(end, 2)
 ```
@@ -198,6 +204,8 @@ disp(E.relWIS_ens)   % relative WIS against the flat and trend baselines
 ```
 
 The bundled pooling function combines member predictive distributions for the same series, window and horizon. It computes ensemble scores from the exact quantiles of the weighted empirical distribution. Weight codes are `-1` for equal weights, `0` or `1` for Akaike weights, `2` for inverse calibration WIS and `3` for softmax calibration WIS. [Ensemble runner](forecasting_odemodels%20code/run_ensemble.m) · [Pooling function](forecasting_odemodels%20code/getensemble_linearpool_from_curves.m) · [Weight definitions](forecasting_odemodels%20code/ensembleWeights.m)
+
+The ensemble runner accepts numeric codes or rule names. Use `equal` (−1), `akaike` (1, with 0 as a legacy alias), `inverse_calibration_wis` (2), or `softmax_calibration_wis` (3). For selected members with calibration scores `s`, code 2 normalizes `1/s` and code 3 normalizes `exp(-s/median(s))`. Both require one finite, strictly positive calibration WIS per member. Each origin uses its own calibration window. Each `ensemble-weights*.csv` lists the member, weight code, rule, normalized weight, AICc, and calibration WIS. An unavailable calibration score is recorded as NaN for rules that use other inputs. The pool retains every draw when member draw counts differ. Earlier QuantDiffForecast versions could substitute equal weights when a calibration WIS was invalid. Select `equal` explicitly to obtain equal weights.
 
 ## Profile likelihood
 
@@ -320,7 +328,7 @@ All paths below are relative to `forecasting_odemodels code/output/`. A forecast
 
 | File or prefix | What it contains |
 | --- | --- |
-| `Forecast-model_name-*.csv` | Observations, predictive median, 95% prediction limits and the runner’s `model_median`. The forecast plotter rewrites the file with five columns and uses the raw predictive median. The runner clips its exported medians and limits at zero. |
+| `Forecast-model_name-*.csv` | Observations, 95% prediction limits, both medians, and the point forecast used for scoring. |
 | `performance-calibration-*.csv`, `performance-forecasting-*.csv` | MAE, MSE, 95% prediction interval coverage (%) and WIS. Row `h` of the forecasting file summarizes leads 1 through `h` at one origin. |
 | `scores-byhorizon-*.csv` | One forecast lead per row for a single model and origin. Includes individual errors, coverage indicators, WIS, log-scale WIS and, when available, flat-baseline scores. |
 | `scores-comparison-<name>-perhorizon.csv`, `-byhorizon.csv`, `-summary.csv` | Model comparison at each target, by lead across origins, and across all shared targets. `quantdiffCompareForecasts` writes these by default. |
@@ -406,7 +414,7 @@ The next four figures use the shipped 1918 options and the same input series. Fr
   <tr>
     <td width="62%" align="center">
       <img src="docs/images/baseline_comparison.png" alt="SEIR forecast compared with the flat and trend baselines, with weighted interval score by forecast horizon" width="100%"><br>
-      <sub>At lead h, each curve shows mean WIS over leads 1 through h. Over all ten days the SEIR-to-baseline WIS ratios are 0.30 for trend and 0.11 for flat (<a href="#baselines-and-forecast-ensembles">baselines</a>)</sub>
+      <sub>At lead h, each curve shows mean WIS over leads 1 through h. Over all ten days the SEIR-to-baseline WIS ratios are 0.30 for trend and 0.11 for the historical <code>flat_legacy</code> baseline (<a href="#baselines-and-forecast-ensembles">baselines</a>)</sub>
     </td>
     <td width="38%" align="center">
       <img src="docs/images/profile_likelihood_beta.png" alt="Profile likelihood of the transmission rate with the 95% threshold and interval" width="100%"><br>
@@ -479,3 +487,7 @@ For background on fitting dynamic models and quantifying uncertainty, see [Chowe
 ## License
 
 This toolbox is distributed under CC0 1.0 Universal. [License](LICENSE)
+
+## Interpreting AICc exports
+
+The rolling AICc table reports `neg2_log_likelihood` and `complexity_penalty`. Their sum is AICc. The penalty is 2k + 2k(k+1)/(n_eff−k−1), where k counts estimated quantities and n_eff counts informative observations. Compare fits on the same response, observation rows and initial-condition convention. The Gaussian and Laplace legacy columns place normalization constants in `AICc part2`. Use the named columns for cross-toolbox comparisons. Older MATLAB workspaces without a verifiable informative sample size report missing components for these two methods.

@@ -95,9 +95,48 @@ def test_8_horizons_beyond_the_data():
     assert T["summary"]["nScored"] == 4 and abs(T["summary"]["WIS"] - refWIS[:4].mean()) < 1e-8
 
 
-def test_9_flat_baseline():
-    bd, _ = baseline_forecast(data1, H, "flat", 400, 1)
+def test_9_legacy_flat_baseline():
+    bd, _ = baseline_forecast(data1, H, "flat_legacy", 400, 1)
     Sf = forecast_scores(draws, datalatest, nCalib, H, baseline_draws=bd)
     assert np.all(Sf["perHorizon"]["WIS_baseline"] > 0)
     assert np.max(np.abs(np.median(bd[nCalib:], axis=1) - obs[nCalib - 1])) < 1e-9
     assert np.isfinite(Sf["summary"]["relWIS"])
+
+
+def test_empirical_baseline_window_grid_and_short_history():
+    y = np.array([5, 8, 11, 0, 3, 7, 2, 12, 3], float)
+    cal = np.column_stack((np.arange(len(y)), y))
+    draws, info = baseline_forecast(cal, 4, window=3)
+    assert info["window"] == 3 and draws.shape == (13, 200)
+    np.testing.assert_allclose(info["point"], y[-3:].mean())
+    probabilities = (np.arange(200) + 0.5) / 200
+    for h in (1, 2):  # 6 and 5 eligible origins, respectively
+        err = [y[t + h] - y[t-2:t+1].mean() for t in range(2, len(y)-h)]
+        expected = np.maximum(0, info["point"][0] + np.quantile(np.r_[err, -np.array(err)], probabilities, method="hazen"))
+        np.testing.assert_allclose(draws[len(y)+h-1], expected)
+    np.testing.assert_array_equal(draws[-3], draws[-2])
+    np.testing.assert_array_equal(draws[-3], draws[-1])
+    np.testing.assert_array_equal(draws, baseline_forecast(cal, 4, window=3, seed=17)[0])
+    short, info = baseline_forecast(cal[:3], 2, window=7)
+    assert info["window"] == 3 and np.all(info["point"] == 8) and np.isnan(short[3:]).all()
+    scores = forecast_scores(short, cal[:5], 3, 2)
+    assert scores["perHorizon"][["WIS","cover95"]].isna().all().all()
+
+
+def test_baseline_forecasts_origin_aligned_totals():
+    from quantdiffforecast.baseline import empirical_targets
+    y = np.r_[999, 888, np.arange(1, 64)]
+    levels, draws, used = empirical_targets(y, 17, window=7, aggregate=7)
+    block_totals = y[2:].reshape(9, 7).sum(axis=1)
+    expected, _ = baseline_forecast(np.column_stack((np.arange(9), block_totals)), 2)
+    assert used == 1 and draws.shape == (2,200)
+    np.testing.assert_equal(levels, np.repeat(block_totals[-1], 2))
+    np.testing.assert_equal(draws, expected[-2:])
+
+
+def test_perfect_baseline_has_zero_wis_and_undefined_ratio():
+    y = np.full((14, 200), 7.0)
+    obs = np.column_stack((np.arange(14),y[:,0]))
+    scores = forecast_scores(y, obs, 12, 2, baseline_draws=y)
+    assert scores["summary"]["WIS_baseline"] == 0
+    assert np.isnan(scores["summary"]["relWIS"]) and scores["perHorizon"].relWIS.isna().all()

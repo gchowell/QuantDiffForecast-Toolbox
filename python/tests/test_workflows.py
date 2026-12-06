@@ -46,7 +46,8 @@ def test_quickstart_point_fit(quick):
 def test_quickstart_outputs(quick, out):
     s = quick.windows[0].series[0]
     assert s.forecast2.shape == (27, 30 * 20)          # 20 predictive draws per refit
-    assert list(s.forecast_table.columns) == ["time", "data", "median", "LB", "UB", "model_median"]
+    assert list(s.forecast_table.columns) == ["time", "data", "median", "LB", "UB", "model_median",
+                                             "predictive_median", "point_forecast", "point_score_uses_model_median"]
     assert s.forecast_table["data"].iloc[17] == 124 and s.forecast_table["data"].iloc[26] == 1104
     pf = s.performance_forecasting
     assert len(pf) == 10 and 30 < pf["WIS"].iloc[-1] < 80 and pf["Coverage 95%PI"].iloc[-1] >= 50
@@ -55,6 +56,16 @@ def test_quickstart_outputs(quick, out):
            "calibrationperiod-17-horizon-10-1918 Flu-cases.csv")
     for prefix in ("Forecast-", "performance-forecasting-", "scores-byhorizon-", "quantile-"):
         assert os.path.isfile(os.path.join(out, prefix + sfx))
+    import pandas as pd
+    trajectory = pd.read_csv(os.path.join(out, "Forecast-" + sfx))
+    np.testing.assert_allclose(trajectory.model_median, np.median(s.forecast1, axis=1))
+    np.testing.assert_allclose(trajectory.predictive_median, np.maximum(np.median(s.forecast2, axis=1), 0))
+    np.testing.assert_allclose(trajectory.point_forecast, trajectory.predictive_median)
+    assert (trajectory.point_score_uses_model_median == 0).all()
+    assert np.any(np.abs(trajectory.model_median - trajectory.predictive_median) > 1e-6)
+    error = (trajectory.data - trajectory.point_forecast).iloc[17:].to_numpy()
+    np.testing.assert_allclose(pf.MAE, np.cumsum(abs(error))/np.arange(1,11))
+    np.testing.assert_allclose(pf.MSE, np.cumsum(error**2)/np.arange(1,11))
     assert any(f.startswith("fig-forecast") for f in os.listdir(out))
 
 
@@ -109,6 +120,38 @@ def test_compare_and_ensemble(quick, out):
     assert np.all(np.isfinite(R["summary"]["relWIS"]))
     E = q.run_ensemble([a, b], ["SEIR", "EXP"], -1, 17, 10, "test-equal", plot=False, verbose=False)
     assert np.allclose(E["weights"], 0.5) and np.all(np.isfinite(E["relWIS_ens"]))
+    import csv
+    from pathlib import Path
+    soft = q.run_ensemble([a, b], ["SEIR", "EXP"], "softmax_calibration_wis", 17, 10,
+                          "test-softmax", plot=False, verbose=False)
+    with next(Path(out).glob("ensemble-weights-*test-softmax*.csv")).open() as handle:
+        audit = list(csv.DictReader(handle))
+    assert [row["member"] for row in audit] == ["SEIR", "EXP"]
+    assert all(row["weight_rule"] == "softmax_calibration_wis" and row["weight_code"] == "3" for row in audit)
+    scores = np.array([float(row["calibration_wis"]) for row in audit])
+    expected = np.exp(-scores / np.median(scores))
+    np.testing.assert_allclose(soft["weights"][0], expected / expected.sum())
+    np.testing.assert_allclose([float(row["weight"]) for row in audit], soft["weights"][0])
+    daily = quick.windows[0].series[0].scores_by_horizon
+    np.testing.assert_array_equal(daily.baseline_window, 7)
+    np.testing.assert_allclose(R["perHorizon"].query("model == 'SEIR'").WIS_baseline, daily.WIS_baseline)
+    np.testing.assert_allclose(E["performanceF_ens_byhorizon"][0].WIS_baseline_flat, daily.WIS_baseline.expanding().mean())
+    traj = E["forecast"][0].iloc[-10:]
+    assert (traj.point_score_uses_model_median == 0).all()
+    np.testing.assert_allclose(traj.predictive_median, traj.point_forecast)
+    assert np.isfinite(traj.model_median).all()
+    error = (traj.data-traj.point_forecast).to_numpy()
+    np.testing.assert_allclose(E["performanceF_ens_byhorizon"][0].MAE,np.cumsum(abs(error))/np.arange(1,11))
+    np.testing.assert_allclose(E["performanceF_ens_byhorizon"][0].MSE,np.cumsum(error**2)/np.arange(1,11))
+    blocked = q.compare_forecasts([a], [[1,17]], 10, aggregate=2, save=False, verbose=False)
+    data = np.loadtxt(a.input_path())[:27,1]
+    totals = data[1:17].reshape(8,2).sum(axis=1)
+    forecasts, _ = q.baseline_forecast(np.column_stack((np.arange(8), totals)),5)
+    truth = data[17:].reshape(5,2).sum(axis=1)
+    direct = q.forecast_scores(forecasts[8:],np.column_stack((np.arange(5), truth)),0,5)
+    np.testing.assert_allclose(blocked["perHorizon"].WIS_baseline, direct["perHorizon"].WIS)
+    with pytest.raises(ValueError, match="baseline window"):
+        q.compare_forecasts([a,b.copy(baseline_window=1)], [[1,17]],10)
     with pytest.raises(FileNotFoundError, match="missing"):
         q.compare_forecasts([a], [[46, 7]], 3, save=False, verbose=False)
 
@@ -167,3 +210,33 @@ def test_data_and_output_locations(tmp_path, monkeypatch):
     os.mkdir(tmp_path / "input")
     np.savetxt(tmp_path / "input" / "curve-flu1918SF.txt", np.loadtxt(o.input_path()))
     assert os.path.samefile(os.path.dirname(o.input_path()), tmp_path / "input")
+
+def test_negative_predictive_median_scores_exported_point(tmp_path, monkeypatch):
+    from quantdiffforecast import runners
+
+    original = runners.add_error_structure
+
+    def negative_observations(cumulative, count, *args):
+        if count == 20:  # only predictive replicates, after fitting
+            return np.tile(np.linspace(-4., 1., count), (len(cumulative), 1))
+        return original(cumulative, count, *args)
+
+    monkeypatch.setattr(runners, "add_error_structure", negative_observations)
+    o = options_forecast_EXP_flu1918_dist1_3().copy(output_dir=str(tmp_path), B=4, numstartpoints=1)
+    result = q.run_forecasting(o, 1, 1, 17, 2, seed=1, verbose=False, plot=False)
+    s = result.windows[0].series[0]
+    assert (s.forecast_table.predictive_median == 0).all()
+    err = s.forecast_table.data.iloc[-2:].to_numpy()
+    np.testing.assert_allclose(s.performance_forecasting.MAE,np.cumsum(abs(err))/[1,2])
+    np.testing.assert_allclose(s.performance_forecasting.MSE,np.cumsum(err**2)/[1,2])
+    np.testing.assert_allclose(s.scores_by_horizon.absolute_error_at_lead,abs(err))
+
+
+def test_pooled_model_median_preserves_member_weights():
+    from quantdiffforecast.compare import _pooled_model_median
+
+    a = {"forecast1": np.array([[1.,2.,3.],[4.,5.,6.]])}
+    b = {"forecast1": np.array([[20.],[30.]])}
+    np.testing.assert_array_equal(_pooled_model_median([a,b],[.75,.25],2),[2.,5.])
+    assert np.isnan(_pooled_model_median([a,{}],[.75,.25],2)).all()
+    np.testing.assert_array_equal(_pooled_model_median([a,{}],[1.,0.],2),[2.,5.])
