@@ -19,6 +19,7 @@ Main entry points (MATLAB name -> Python name)
     Run_PracticalIdentifiability_ODEModel -> run_practical_identifiability
     summarizeIdentifiability          -> summarize_identifiability
 """
+from .benchmark import benchmark_point_scores
 from .baseline import baseline_forecast
 from .compare import compare_forecasts, ensemble_weights, linear_pool, run_ensemble
 from .config import Model, Options, Params, QuantDiffForecastError, Vars

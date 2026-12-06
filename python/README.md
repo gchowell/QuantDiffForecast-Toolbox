@@ -1,5 +1,7 @@
 # QuantDiffForecast for Python
 
+[Compare issued predictive medians on shared held-out targets](../docs/point-benchmark/README.md) using `benchmark_point_scores`.
+
 A Python port of the MATLAB toolbox [QuantDiffForecast](https://github.com/gchowell/QuantDiffForecast-Toolbox) (Chowell, Bleichrodt & Luo, *Statistics in Medicine* 2024, [doi:10.1002/sim.10036](https://doi.org/10.1002/sim.10036)). It fits ODE models to one or more time series, quantifies parameter uncertainty by parametric bootstrap, forecasts with prediction intervals and scores the forecasts.
 
 This document has two parts: **how to use the port**, and **how the conversion was done**, so that you can maintain it, extend it, or port future MATLAB changes yourself.
