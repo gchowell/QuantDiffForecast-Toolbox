@@ -194,15 +194,11 @@ for w = 1:nW
         '-dist-', num2str(dist1_1), '-tstart-', num2str(tstart1), '-tend-', num2str(tend1), ...
         '-calibrationperiod-', num2str(windowsize1), '-horizon-', num2str(forecastingperiod1), '-', caddisease1, '-', datatype1, '.csv');
 
-    tv = S{1}.timevect_all; dA = S{1}.data_all(:, fitIdx); nF = length(S{1}.timevect1) + forecastingperiod1;
-    if numel(tv) >= nF
-        forecastdata = [tv(1:nF) dA(1:nF) forecast1];
-    else
-        pad = nan(nF - numel(tv), 1);
-        forecastdata = [[tv; pad] [dA; pad] forecast1];
-    end
+    tv = S{1}.timevect_all;
+    dA = S{1}.data_all(:, fitIdx);
+    forecastdata = qdfForecastData(S{1}.timevect2, dA, forecast1);
     Tf = array2table(forecastdata, 'VariableNames', {'time', 'data', 'median', 'LB', 'UB'});
-    modelMedian = qdfPooledModelMedian(S,weights1,nF);
+    modelMedian = qdfPooledModelMedian(S,weights1,size(forecastdata,1));
     Tf = addForecastMedians(Tf,modelMedian,false);
     writetable(Tf, fullfile(outputDir, strcat('Forecast', suffix)));
     qNames = arrayfun(@(p) sprintf('Q_%.3f',p),levelsQ,'UniformOutput',false);

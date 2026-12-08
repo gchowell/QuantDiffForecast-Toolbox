@@ -14,7 +14,7 @@ import pandas as pd
 
 from .config import Options, default_input_dir, validate_options
 from .core import initial_conditions, solve_ode
-from .noise import add_error_structure
+from .noise import observation_draws
 from .runners import _run_windows
 
 _DEFAULT_FACTOR = {0: 4, 1: 1, 2: 3, 3: 3, 4: 0.1, 5: (0.5, 1.5), 6: 20}
@@ -69,7 +69,8 @@ def run_simulate(opts: Options, windowsize1=None, factor1=None, *, seed=None, rn
         c = F[:, idx]
         if dif == 1:
             c = np.abs(np.concatenate(([c[0]], np.diff(c))))
-        noisy = add_error_structure(np.cumsum(c), 1, dist1, factor1, d, rng)[:, 0]
+        noisy = observation_draws(c, 1, dist1, factor1, d, rng,
+                                  first_observed=c[:1] if p.fixI0 else None)[:, 0]
         if not np.all(np.isfinite(noisy)):
             raise RuntimeError("Run_simulate_ODEModel:invalidNoise - non-finite noisy values.")
         cols.append(np.maximum(noisy, 0))

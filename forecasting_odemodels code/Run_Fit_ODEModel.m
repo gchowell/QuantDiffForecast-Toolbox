@@ -357,6 +357,9 @@ for i=tstart1:1:tend1  %rolling window analysis
     ydata=datac(:);
 
     I0=datac(1,:);
+    firstObserved = qdfBootstrapFirstObservation(params, I0);
+    conditionFirst = ~isempty(firstObserved);
+    numericalAudit.conditionBootstrapOnFirst = conditionFirst;
 
     % Calibration-window context for vars.initialFcn (quantdiffInitialConditions):
     % priorCum is the sum of every observed series over the rows before this window.
@@ -500,7 +503,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     % Normal and Laplace bootstrap noise use one scale for the whole series, so
     % where the fitted counts are small a large part of the draws is negative.
     % The draws are not truncated (that would bias the refits); warn instead.
-    [negShare, negInfo]=quantdiffNegativeNoiseShare(fitcurve_model1d,factor1,dist1_boot,length(vars.fit_index));
+    [negShare, negInfo]=quantdiffNegativeNoiseShare(fitcurve_model1d,factor1,dist1_boot,length(vars.fit_index),conditionFirst);
     if negShare>negNoiseTol
         if dist1_boot==0, noiseName='normal'; scaleName='SD'; else, noiseName='Laplace'; scaleName='scale'; end
         warning('QuantDiffForecast:negativeNoise', ...
@@ -540,7 +543,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     for j=1:M
                 
-        f_model1_sim=AddErrorStructure(cumsum(fitcurve_model1d),1,dist1_boot,factor1,d);
+        f_model1_sim=qdfObservationDraws(fitcurve_model1d,1,dist1_boot,factor1,d,length(vars.fit_index),firstObserved);
 
         f_model1_sims=[f_model1_sims f_model1_sim];
 
@@ -554,13 +557,14 @@ for i=tstart1:1:tend1  %rolling window analysis
         % (fit_model applies DT itself).
         data1_boot=[data(t_window,1) reshape(f_model1_sim,length(t_window),length(vars.fit_index))];
 
-        data1_boot(1,2:1+length(vars.fit_index))=I0;
+        varsBoot=vars;
+        varsBoot.window.firstObs=data1_boot(1,2:end);
 
 
         %params0=initialParams(data1(:,2),flag1);
         params0=P_model1d;
 
-        [P_model1,residual_model1, fitcurve_model1, forecastcurve_model1, timevect2,initialguess,fval, F1,F2,fitDiagnostics_model1]=fit_model(data1_boot,params0,1,DT,model,params,vars,forecastingperiod);
+        [P_model1,residual_model1, fitcurve_model1, forecastcurve_model1, timevect2,initialguess,fval, F1,F2,fitDiagnostics_model1]=fit_model(data1_boot,params0,1,DT,model,params,varsBoot,forecastingperiod);
         numericalAudit.bootstrapFits{cc1,j} = fitDiagnostics_model1;
 
         fit_model1=[fit_model1 fitcurve_model1];
@@ -573,11 +577,11 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         if (method1==0 & (dist1_boot==0 | dist1_boot==2)) | (method1==6 & dist1_boot==6)
 
-            forecast_model12=[forecast_model12 AddErrorStructure(cumsum(forecastcurve_model1),20,dist1_boot,factor1,0)];
+            forecast_model12=[forecast_model12 qdfObservationDraws(forecastcurve_model1,20,dist1_boot,factor1,0,length(vars.fit_index),firstObserved)];
 
         else
 
-            forecast_model12=[forecast_model12 AddErrorStructure(cumsum(forecastcurve_model1),20,dist1_boot,P_model1(end-1),P_model1(end))];
+            forecast_model12=[forecast_model12 qdfObservationDraws(forecastcurve_model1,20,dist1_boot,P_model1(end-1),P_model1(end),length(vars.fit_index),firstObserved)];
 
         end
 
@@ -786,11 +790,7 @@ for i=tstart1:1:tend1  %rolling window analysis
         % <================================ Save short-term forecast results ==================================>
         % <=========================================================================================>
 
-        if length(data_all)>=windowsize1+forecastingperiod
-            forecastdata=[timevect_all(1:length(timevect1)+forecastingperiod) data_all(1:length(timevect1)+forecastingperiod,j) median1 LB1 UB1 model_median1];
-        else
-            forecastdata=[[timevect_all(1:end);zeros(windowsize1+forecastingperiod-length(data_all(:,j)),1)+NaN] [data_all(1:end,j);zeros(windowsize1+forecastingperiod-length(data_all(:,j)),1)+NaN] median1 LB1 UB1 model_median1];
-        end
+        forecastdata = qdfForecastData(timevect2, data_all(:,j), [median1 LB1 UB1 model_median1]);
 
         T = array2table(forecastdata);
         T.Properties.VariableNames(1:6) = {'time','data','median','LB','UB','model_median'};

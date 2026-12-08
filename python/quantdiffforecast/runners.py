@@ -30,6 +30,7 @@ import json
 import os
 import re
 import warnings
+from copy import copy
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -41,13 +42,22 @@ from .config import (Options, QuantDiffForecastError, check_initial_states, chec
                      load_data, make_window, validate_options)
 from .core import aicc_count_adjustment, effective_n, get_aicc, get_nparams
 from .identifiability import bound_hit_fractions, pii, quantile_mcse
-from .noise import (add_error_structure, estimate_laplace_scale, estimate_pearson_dispersion,
-                    negative_noise_share)
+from .noise import (estimate_laplace_scale, estimate_pearson_dispersion, negative_noise_share,
+                    observation_draws)
 from .optimizer import fit_model
 from .scoring import (QUANTILE_NAMES, compute_forecast_performance, compute_quantiles,
                       compute_wis, forecast_scores, mquantile)
 
 DT = 1.0
+
+
+def forecast_table(target_times, observed, median, lower, upper):
+    """Build trajectory rows on the forecast grid, padding unavailable observations."""
+    time = np.asarray(target_times).reshape(-1)
+    values = np.full(time.size, np.nan)
+    n_observed = min(len(observed), time.size)
+    values[:n_observed] = observed[:n_observed]
+    return pd.DataFrame({"time": time, "data": values, "median": median, "LB": lower, "UB": upper})
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +170,9 @@ class RunResult:
 # ---------------------------------------------------------------------------
 def _boot_fit(data1_boot, P0, model, params, vars, horizon, method1, seed):
     rng = np.random.default_rng(seed)
+    vars = copy(vars)
+    vars.window = copy(vars.window)
+    vars.window.firstObs = data1_boot[0, 1:].copy()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = fit_model(data1_boot, P0, 1, DT, model, params, vars, horizon, method1, rng=rng)
@@ -247,6 +260,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                                          "the forecasting period indicated in forecastingperiod.")
         ydata = datac.flatten(order="F")
         I0 = datac[0, :]
+        condition_first = params.fixI0 or params.conditionBootstrapOnFirst
+        first_observed = I0 if condition_first else None
         vars.window = make_window(data, i, windowsize1, DT)
         data1 = np.column_stack([data[rows, 0], datac])
         if params.fixI0:
@@ -306,26 +321,26 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                                              "Laplace scale is 0 (an exact fit).")
         if dist1_boot is None:
             dist1_boot = dist1
-        negShare, negInfo = negative_noise_share(fitcurve_hat, factor1, dist1_boot, nfit)
+        negShare, negInfo = negative_noise_share(fitcurve_hat, factor1, dist1_boot, nfit, condition_first)
         if np.isfinite(negShare) and negShare > 0.05:
             warnings.warn(f"QuantDiffForecast:negativeNoise - Window {i}: about "
                           f"{100 * negShare:.0f}% of the bootstrap draws will be negative. "
                           "Consider dist1 = 2 with method1 = 0, or a count likelihood.")
         noise = {"tstart": i, "dist1": dist1, "dist1_boot": dist1_boot, "factor1": float(factor1),
-                 "d": float(d), "rawEstimate": float(noiseRaw), "negativeShare": float(negShare)}
+                 "d": float(d), "rawEstimate": float(noiseRaw), "negativeShare": float(negShare),
+                 "conditionBootstrapOnFirst": bool(condition_first)}
         noiseLog.append([i, dist1, dist1_boot, factor1, d, noiseRaw, negShare])
 
         # ---- parametric bootstrap -----------------------------------------
         if verbose:
             print(f"[{caller}] window {i}: bootstrapping {M} datasets"
                   + (f" on {n_jobs} workers" if n_jobs not in (None, 1) else ""))
-        cum = np.cumsum(fitcurve_hat)
         tasks = []
         for j in range(M):
-            sim = add_error_structure(cum, 1, dist1_boot, factor1, d, rng)[:, 0]
+            sim = observation_draws(fitcurve_hat, 1, dist1_boot, factor1, d, rng, nfit,
+                                    first_observed)[:, 0]
             data1_boot = np.column_stack([data[rows, 0],
                                           sim.reshape(windowsize1, nfit, order="F")])
-            data1_boot[0, 1:] = I0
             tasks.append((data1_boot, P_hat.copy(), model, params, vars, forecastingperiod,
                           method1, int(rng.integers(2 ** 63 - 1))))
         outs = _parallel_map(_boot_fit, tasks, n_jobs)
@@ -346,11 +361,11 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             boot_diag.append(dg)
             timevect2 = tv2
             if (method1 == 0 and dist1_boot in (0, 2)) or (method1 == 6 and dist1_boot == 6):
-                forecast_model12.append(add_error_structure(np.cumsum(fcast), 20, dist1_boot,
-                                                            factor1, 0, rng))
+                scale, power = factor1, 0
             else:
-                forecast_model12.append(add_error_structure(np.cumsum(fcast), 20, dist1_boot,
-                                                            Pj[-2], Pj[-1], rng))
+                scale, power = Pj[-2], Pj[-1]
+            forecast_model12.append(observation_draws(fcast, 20, dist1_boot, scale, power, rng,
+                                                      nfit, first_observed))
             if dg["optimizerExitflag"] > 0 and np.isfinite(dg["finalObjective"]):
                 accepted += 1
         fit_model1 = np.column_stack(fit_model1)
@@ -367,7 +382,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                              f"{params.fixI0}-method-{method1}-dist-{dist1}-tstart-{i}-tend-{tend1}"
                              f"-calibrationperiod-{windowsize1}-forecastingperiod-{forecastingperiod}.npz"),
                 Phatss_model1=Phatss, fvals_model1=fvals, LBbox=LBbox, UBbox=UBbox,
-                LBboot=LBboot, UBboot=UBboot, noiseLog=np.array(noiseLog, dtype=float))
+                LBboot=LBboot, UBboot=UBboot, noiseLog=np.array(noiseLog, dtype=float),
+                conditionBootstrapOnFirst=bool(condition_first))
 
         # ---- scores per fitted series -------------------------------------
         series = []
@@ -405,15 +421,11 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             UB1 = np.maximum(mquantile(forecast2, 0.975, axis=1), 0)
             LB1 = np.maximum(mquantile(forecast2, 0.025, axis=1), 0)
             mmed1 = np.median(forecast1, axis=1)
-            if data_all.shape[0] >= nF:
-                tcol, dcol = timevect_all[:nF], data_all[:nF, j]
-            else:
-                pad = np.full(nF - data_all.shape[0], np.nan)
-                tcol = np.concatenate([timevect_all, pad])
-                dcol = np.concatenate([data_all[:, j], pad])
-            ftab = pd.DataFrame({"time": tcol, "data": dcol, "median": med1, "LB": LB1, "UB": UB1,
-                                 "model_median": mmed1, "predictive_median": med1,
-                                 "point_forecast": med1, "point_score_uses_model_median": 0})
+            ftab = forecast_table(timevect2, data_all[:, j], med1, LB1, UB1)
+            ftab["model_median"] = mmed1
+            ftab["predictive_median"] = med1
+            ftab["point_forecast"] = med1
+            ftab["point_score_uses_model_median"] = 0
             qc, qf, _ = compute_quantiles(d1, forecast2, forecastingperiod)
             qtab = pd.DataFrame(np.vstack([qc, qf]), columns=QUANTILE_NAMES)
             if save:
@@ -437,6 +449,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                     P_model1d=P_hat, Phatss_model1=Phatss,
                     meta=json.dumps({"model": model.name, "options": opts.name, "method1": method1,
                                      "dist1": dist1, "fit_index0": int(vars.fit_index[j]),
+                                     "conditionBootstrapOnFirst": bool(condition_first),
                                      "caddisease": caddisease, "datatype": datatype}))
             series.append(SeriesResult(
                 fit_index=int(vars.fit_index[j]), data1=d1, datalatest=dl, fit1=fit1,

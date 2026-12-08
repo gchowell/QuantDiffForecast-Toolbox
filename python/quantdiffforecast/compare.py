@@ -19,7 +19,7 @@ from .weight_rules import ensemble_weight_rule, relative_wis_weights, write_ense
 
 from .baseline import baseline_forecast, empirical_targets
 from .config import Options
-from .runners import forecast_npz_name, load_forecast, run_forecasting
+from .runners import forecast_npz_name, forecast_table, load_forecast, run_forecasting
 from .scoring import QUANTILE_NAMES, compute_quantiles, forecast_scores, scores_from_quantiles, wis_from_quantiles
 
 LEVELS_Q = np.concatenate([[0.01, 0.025], np.round(np.arange(0.05, 0.951, 0.05), 2), [0.975, 0.99]])
@@ -352,13 +352,9 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
         sfx = (f"-model_name-{name_ensemble}-weight_type1-{weight_type1}-method-{o0.method1}-dist-"
                f"{o0.effective_dist1()}-tstart-{tstart}-tend-{tend}-calibrationperiod-{W}-horizon-"
                f"{forecastingperiod}-{o0.caddisease}-{o0.datatype}.csv")
-        tv, dA = S[0]["timevect_all"], S[0]["data_all"][:, fit_index]
         nF = nCalib + forecastingperiod
-        if tv.size < nF:
-            pad = np.full(nF - tv.size, np.nan)
-            tv, dA = np.concatenate([tv, pad]), np.concatenate([dA, pad])
-        ftab = pd.DataFrame({"time": tv[:nF], "data": dA[:nF], "median": forecast1[:, 0],
-                             "LB": forecast1[:, 1], "UB": forecast1[:, 2]})
+        ftab = forecast_table(S[0]["timevect2"], S[0]["data_all"][:, fit_index],
+                              forecast1[:, 0], forecast1[:, 1], forecast1[:, 2])
         ftab["model_median"] = _pooled_model_median(S, weights1, nF)
         ftab["predictive_median"] = forecast1[:, 0]
         ftab["point_forecast"] = ftab["predictive_median"]

@@ -77,6 +77,36 @@ def test_reproducible_with_seed(out):
     assert np.array_equal(a.forecast_model12, b.forecast_model12)
 
 
+@pytest.mark.parametrize("available_rows", [17, 20, 32])
+def test_flu_forecast_csv_target_times(tmp_path, available_rows):
+    import pandas as pd
+
+    opts = options_forecast_SEIR_flu1918_dist1_3()
+    flu = np.loadtxt(opts.input_path())
+    np.savetxt(tmp_path / "as_issued.txt", flu[:available_rows])
+    opts = opts.copy(input_dir=str(tmp_path), output_dir=str(tmp_path), cadfilename1="as_issued",
+                     getperformance=0, B=4)
+    result = q.run_forecasting(opts, 1, 1, 17, 10, seed=1, verbose=False, plot=False)
+    q.run_ensemble([opts], ["SEIR"], "equal", 17, 10, "flu-pool", plot=False, verbose=False)
+    files = sorted(tmp_path.glob("Forecast-*.csv"))
+    assert len(files) == 2
+    for path in files:
+        table = pd.read_csv(path)
+        np.testing.assert_array_equal(table.time, flu[:27, 0])
+        n = min(available_rows, 27)
+        np.testing.assert_array_equal(table.data[:n], flu[:n, 1])
+        assert table.data[n:].isna().all()
+        assert np.isfinite(table.predictive_median).all()
+    single = pd.read_csv(next(tmp_path.glob("Forecast-model_name-SEIR*.csv")))
+    draws = result.windows[0].series[0].forecast2
+    np.testing.assert_array_equal(single.predictive_median, np.median(draws, axis=1))
+
+    truth = tmp_path / "truth.csv"
+    pd.DataFrame(flu[17:27], columns=["time", "data"]).to_csv(truth, index=False)
+    scores = q.benchmark_point_scores(truth, files, [17, 17])
+    assert scores["n_targets"] == 10
+
+
 def test_fit_only(out):
     o = options_fit_SEIR_flu1918_dist1_3().copy(output_dir=out, B=10)
     r = q.run_fit(o, 1, 1, 17, seed=1, verbose=False, plot=False)
@@ -214,14 +244,14 @@ def test_data_and_output_locations(tmp_path, monkeypatch):
 def test_negative_predictive_median_scores_exported_point(tmp_path, monkeypatch):
     from quantdiffforecast import runners
 
-    original = runners.add_error_structure
+    original = runners.observation_draws
 
-    def negative_observations(cumulative, count, *args):
+    def negative_observations(means, count, *args):
         if count == 20:  # only predictive replicates, after fitting
-            return np.tile(np.linspace(-4., 1., count), (len(cumulative), 1))
-        return original(cumulative, count, *args)
+            return np.tile(np.linspace(-4., 1., count), (len(means), 1))
+        return original(means, count, *args)
 
-    monkeypatch.setattr(runners, "add_error_structure", negative_observations)
+    monkeypatch.setattr(runners, "observation_draws", negative_observations)
     o = options_forecast_EXP_flu1918_dist1_3().copy(output_dir=str(tmp_path), B=4, numstartpoints=1)
     result = q.run_forecasting(o, 1, 1, 17, 2, seed=1, verbose=False, plot=False)
     s = result.windows[0].series[0]

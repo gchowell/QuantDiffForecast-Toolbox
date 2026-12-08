@@ -1,7 +1,7 @@
-function [share, info] = quantdiffNegativeNoiseShare(fitcurve, scale, distBoot, nSeries)
+function [share, info] = quantdiffNegativeNoiseShare(fitcurve, scale, distBoot, nSeries, conditionFirst)
 %QUANTDIFFNEGATIVENOISESHARE  Expected share of bootstrap draws that fall below zero.
 %
-%   [share, info] = quantdiffNegativeNoiseShare(fitcurve, scale, distBoot, nSeries)
+%   [share, info] = quantdiffNegativeNoiseShare(fitcurve, scale, distBoot, nSeries, conditionFirst)
 %
 %   fitcurve  fitted curve the bootstrap noise is added to (stacked, one block
 %             of equal length per fitted series, as in the runners)
@@ -18,8 +18,8 @@ function [share, info] = quantdiffNegativeNoiseShare(fitcurve, scale, distBoot, 
 %             be negative) and when SCALE is not positive.
 %   info      struct: nPoints, minMean, worstPoint (largest single P)
 %
-%   The first point of every series is left out: the runners reset it to the
-%   observed value in each bootstrap dataset, so it carries no noise.
+%   conditionFirst excludes the first point of every series when it is held
+%   fixed in the bootstrap (default true for direct callers).
 %
 %   Why it matters: normal and Laplace noise use ONE scale for the whole
 %   series. Where the fitted counts are small compared with that scale (the
@@ -33,6 +33,8 @@ function [share, info] = quantdiffNegativeNoiseShare(fitcurve, scale, distBoot, 
 % <============================================================================>
 
 if nargin < 4 || isempty(nSeries), nSeries = 1; end
+
+if nargin < 5, conditionFirst = true; end
 
 share = NaN;
 info = struct('nPoints', 0, 'minMean', NaN, 'worstPoint', NaN);
@@ -50,7 +52,7 @@ if mod(numel(mu), nSeries) ~= 0
 end
 nT = numel(mu) / nSeries;
 noisy = true(size(mu));
-noisy(1:nT:end) = false;                 % first point of every series: reset to the data, no noise
+if conditionFirst, noisy(1:nT:end) = false; end
 noisy = noisy & isfinite(mu);
 if ~any(noisy)
     return

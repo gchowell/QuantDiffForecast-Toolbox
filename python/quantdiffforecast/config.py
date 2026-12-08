@@ -76,6 +76,7 @@ class Params:
     polish_gradient_tol: float = 1e-2
     polish_budget: float = 100
     PIIscale: Optional[Sequence[float]] = None
+    conditionBootstrapOnFirst: bool = False  # conditional inference with estimated initial states
 
     def __post_init__(self):
         self.label = list(self.label)

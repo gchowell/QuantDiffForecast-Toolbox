@@ -16,7 +16,7 @@ import numpy as np
 def add_error_structure(yi, M, dist1, factor1, d, rng):
     """Draw M noisy observation curves around a fitted curve.
 
-    yi is the *cumulative* curve (the runners pass cumsum(fitcurve)), so the
+    yi is the *cumulative* curve for a single series, so the
     increments diff(yi) are the fitted observations. Row 0 of every draw is
     yi[0] (the first observation is never perturbed). Returns len(yi) x M.
     """
@@ -55,6 +55,22 @@ def add_error_structure(yi, M, dist1, factor1, d, rng):
     return curves
 
 
+def observation_draws(means, M, dist1, factor1, d, rng, n_series=1, first_observed=None):
+    """Draw stacked time blocks, optionally conditioning on one initial value per series."""
+    means = np.asarray(means, dtype=float).reshape((-1, n_series), order="F")
+    blocks = []
+    for series in range(n_series):
+        cumulative = np.cumsum(means[:, series])
+        if first_observed is None:
+            # The legacy sampler draws only increments following the initial level.
+            block = add_error_structure(np.r_[0., cumulative], M, dist1, factor1, d, rng)[1:]
+        else:
+            block = add_error_structure(cumulative, M, dist1, factor1, d, rng)
+            block[0] = first_observed[series]
+        blocks.append(block)
+    return np.vstack(blocks)
+
+
 def estimate_pearson_dispersion(ydata, fitcurve, numModelParams, nSeries=1, fixI0=0, minMean=0.5):
     y = np.asarray(ydata, dtype=float).ravel()
     mu = np.asarray(fitcurve, dtype=float).ravel()
@@ -86,7 +102,7 @@ def estimate_laplace_scale(ydata, fitcurve, numModelParams, nSeries=1, fixI0=0):
     return b, {"nUsed": int(use.sum()), "dof": dof, "excludedFixed": int(fixed.sum())}
 
 
-def negative_noise_share(fitcurve, scale, distBoot, nSeries=1):
+def negative_noise_share(fitcurve, scale, distBoot, nSeries=1, condition_first=True):
     """Expected share of negative bootstrap draws for normal / Laplace noise."""
     info = {"nPoints": 0, "minMean": np.nan, "worstPoint": np.nan}
     if distBoot not in (0, 6) or not np.isscalar(scale) or not np.isfinite(scale) or scale <= 0:
@@ -94,7 +110,8 @@ def negative_noise_share(fitcurve, scale, distBoot, nSeries=1):
     mu = np.abs(np.asarray(fitcurve, dtype=float).ravel())
     nT = mu.size // nSeries
     noisy = np.ones(mu.size, dtype=bool)
-    noisy[::nT] = False
+    if condition_first:
+        noisy[::nT] = False
     noisy &= np.isfinite(mu)
     if not noisy.any():
         return np.nan, info

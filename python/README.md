@@ -93,6 +93,8 @@ opts = q.Options(
     windowsize1=17, tstart1=1, tend1=1, getperformance=True, forecastingperiod=10)
 ```
 
+With `fixI0=0`, each bootstrap dataset draws a new first observation from the fitted distribution for each series. With `fixI0=1`, each series keeps its observed initial value. To estimate initial states while conditioning bootstrap intervals on the recorded first observations, set `opts.params.conditionBootstrapOnFirst = True`. In every refit, `vars.window.firstObs` contains that replicate’s first row. Run `python -m pytest tests/test_bootstrap_initial.py` from the Python directory to reproduce the Poisson and repeated-dataset checks.
+
 Estimation methods and noise models are unchanged: `method1` 0 (least squares, with `dist1` 0, 1 or 2), 1 (Poisson), 3, 4, 5 (negative binomial with variance μ+αμ, μ+αμ², μ+αμ^d) and 6 (sum of absolute deviations, Laplace noise). Window-specific initial conditions use `vars.initialFcn = lambda p, x0, v: [...]`, where `v.window.priorCum[0]` is the count observed before the window.
 
 ---

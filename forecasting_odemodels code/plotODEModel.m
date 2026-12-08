@@ -400,7 +400,9 @@ for j=1:length(vars.fit_index)
         fitcurve=F(:,vars.fit_index(j));
     end
 
-    curve_noise=AddErrorStructure(cumsum(fitcurve),1,dist1,factor1,d);
+    firstObserved = [];
+    if params.fixI0, firstObserved = fitcurve(1); end
+    curve_noise=qdfObservationDraws(fitcurve,1,dist1,factor1,d,1,firstObserved);
 
     curves=[curves curve_noise];
 end

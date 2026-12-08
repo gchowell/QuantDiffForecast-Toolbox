@@ -312,13 +312,12 @@ if ~isempty(opts.simulate)
     rng(sim.seed, 'twister');
     ysim = curve;
     if strcmpi(sim.noise, 'poisson')
-        for c = 1:size(curve, 2)
-            ysim(:, c) = AddErrorStructure(cumsum(curve(:, c)), 1, 1, 1, 1);
-        end
+        firstObserved = [];
+        if params.fixI0, firstObserved = curve(1, :); end
+        ysim = reshape(qdfObservationDraws(curve, 1, 1, 1, 1, size(curve, 2), firstObserved), size(curve));
     elseif ~strcmpi(sim.noise, 'none')
         error('ProfileLikelihood:simulate', 'opts.simulate.noise must be ''poisson'' or ''none''.');
     end
-    ysim(1, :) = curve(1, :);
     data = [tsim ysim];
     cadfilename1 = regexprep(sprintf('curve-PLsim-%s-%s-seed%d.txt', model.name, sim.noise, sim.seed), '\s+', '_');
     inputDir = fullfile(basePath, 'input');
