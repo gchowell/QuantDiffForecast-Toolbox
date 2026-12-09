@@ -18,7 +18,8 @@ import pandas as pd
 from .weight_rules import ensemble_weight_rule, relative_wis_weights, write_ensemble_weights
 
 from .baseline import baseline_forecast, empirical_targets
-from .config import Options
+from .config import Options, load_data
+from .provenance import check_forecast_config, forecast_config
 from .runners import forecast_npz_name, forecast_table, load_forecast, run_forecasting
 from .scoring import QUANTILE_NAMES, compute_quantiles, forecast_scores, scores_from_quantiles, wis_from_quantiles
 
@@ -29,6 +30,24 @@ def _forecast_path(o: Options, fit_pos, tstart, tend, W, horizon):
     return os.path.join(o.outdir(), forecast_npz_name(
         o.cadfilename1, o.model.name, o.vars.fit_index[fit_pos], o.params.fixI0, o.method1,
         o.effective_dist1(), tstart, tend, W, horizon))
+
+
+def _member_paths(options_list, expected, fit_pos, tstart, tend, W, horizon):
+    paths = [_forecast_path(o, fit_pos, tstart, tend, W, horizon) for o in options_list]
+    seen = {}
+    for path, config in zip(paths, expected):
+        key = os.path.normcase(os.path.realpath(path))
+        if key in seen and seen[key] != config:
+            raise ValueError(f"Different configurations share forecast file {path}. "
+                             "Give each configuration a distinct model.name before running.")
+        seen[key] = config
+    return paths
+
+
+def _load_member(path, expected):
+    result = load_forecast(path)
+    check_forecast_config(result.get("meta", {}).get("forecast_config"), expected, path)
+    return result
 
 
 def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, run=False, seed=1,
@@ -73,11 +92,12 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     used_windows = np.zeros(nW, dtype=int)
     ORIGIN = np.full(nW, np.nan)
     files = [[None] * K for _ in range(nW)]
+    expected = [forecast_config(o, load_data(o)) for o in options_list]
     for w in range(nW):
         tstart, W = int(windows[w, 0]), int(windows[w, 1])
         obsRef, baseDraws, target_draws = None, None, None
-        for k, o in enumerate(options_list):
-            fpath = _forecast_path(o, fit_index, tstart, int(tends[w]), W, horizon)
+        paths = _member_paths(options_list, expected, fit_index, tstart, int(tends[w]), W, horizon)
+        for k, (o, fpath) in enumerate(zip(options_list, paths)):
             if not os.path.isfile(fpath) and run and tends[w] == tstart:
                 if verbose:
                     print(f"compare_forecasts: running {labels[k]} for rows {tstart}-"
@@ -89,7 +109,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
                     f"quantdiffCompareForecasts:missing - No result file for {labels[k]}, "
                     f"calibration rows {tstart}-{tstart + W - 1}, horizon {horizon}:\n  {fpath}\n"
                     "Run run_forecasting first, or call this function with run=True.")
-            F = load_forecast(fpath)
+            F = _load_member(fpath, expected[k])
             files[w][k] = os.path.basename(fpath)
             nCalib = F["data1"].shape[0]
             obs = F["datalatest"][:, [0, fit_index + 1]]
@@ -307,15 +327,16 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
          "performanceF_ens_byhorizon": [None] * nW, "WIS_baselines": np.full((nW, 2), np.nan),
          "relWIS_ens": np.full((nW, 2), np.nan), "relWIS_models": np.full((nW, K, 2), np.nan),
          "forecast": [None] * nW}
+    expected = [forecast_config(o, load_data(o)) for o in options_list]
     for wi, W in enumerate(cps):
         S, curves, AICc, WISC = [], [], np.full(K, np.nan), np.full(K, np.nan)
-        for k, o in enumerate(options_list):
-            fpath = _forecast_path(o, fit_index, tstart, tend, int(W), forecastingperiod)
+        paths = _member_paths(options_list, expected, fit_index, tstart, tend, int(W), forecastingperiod)
+        for k, fpath in enumerate(paths):
             if not os.path.isfile(fpath):
                 raise FileNotFoundError(f"run_ensemble:missing - Result file for model {k + 1} "
                                         f"({model_names[k]}), window {W} not found:\n  {fpath}\n"
                                         "Run run_forecasting for it first.")
-            F = load_forecast(fpath)
+            F = _load_member(fpath, expected[k])
             S.append(F)
             curves.append(np.maximum(F["forecast2"], 0))
             AICc[k] = F["AICcs"][-1, 1]

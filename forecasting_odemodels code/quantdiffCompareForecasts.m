@@ -118,11 +118,13 @@ AE = nan(nW, nH, K); SE = AE; C50 = AE; C95 = AE; WIS = AE; WISL = AE; MED = AE;
 OBS = nan(nW, nH); WISB = nan(nW, nH); ORIGIN = nan(nW, 1); usedWindows = zeros(nW,1);
 R.files = cell(nW, K);
 
+members = qdfForecastMembers(optionsHandles,fitIdx,basePath);
 for w = 1:nW
     tstart = windows(w, 1); W = windows(w, 2);
     obsRef = [];
     for k = 1:K
-        [cad, ~, ~, dist1k, ~, ~, modelk, paramsk, varsk] = optionsHandles{k}();
+        member = members{k};
+        paramsk = member.params;
         if strcmp(baseType,'flat') && agg == 1
             if k == 1
                 windowRef = qdfBaselineWindow(paramsk);
@@ -130,9 +132,8 @@ for w = 1:nW
                 error('quantdiffCompareForecasts:window','Models scored together must share the baseline window.');
             end
         end
-        if ~isempty(method1) && method1 > 0, dist1k = method1; end
-        fname = qdf_forecast_matname(cad, modelk.name, varsk.fit_index(fitIdx), paramsk.fixI0, ...
-            method1, dist1k, tstart, tend(w), W, horizon);
+        fname = qdf_forecast_matname(member.cad,member.modelName,member.index,paramsk.fixI0, ...
+            member.method,member.dist,tstart,tend(w),W,horizon);
         fpath = fullfile(outputDir, fname);
         if ~isfile(fpath) && doRun && tend(w) == tstart
             fprintf('quantdiffCompareForecasts: running %s for rows %d-%d, horizon %d ...\n', labels{k}, tstart, tstart + W - 1, horizon);
@@ -145,7 +146,7 @@ for w = 1:nW
                  'Run  Run_Forecasting_ODEModel(@%s, %d, %d, %d, %d)  first, or call this function with ''Run'', true.'], ...
                 labels{k}, tstart, tstart + W - 1, horizon, fpath, func2str(optionsHandles{k}), tstart, tend(w), W, horizon);
         end
-        F = load(fpath, 'forecast2', 'datalatest', 'data1');
+        F = qdfLoadForecastMember(fpath,member,'forecast2','datalatest','data1');
         if ~all(isfield(F, {'forecast2', 'datalatest', 'data1'}))
             error('quantdiffCompareForecasts:vars', '%s lacks forecast2, datalatest or data1 (written by an older runner?).', fname);
         end

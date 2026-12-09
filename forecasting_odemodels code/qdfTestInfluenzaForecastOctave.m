@@ -58,7 +58,7 @@ if ~params.fixI0 && (x(3)<.001 || x(3)>sum(abs(data(:,2))))
     return
 end
 mu = trajectory(data(:,1), x, data(1,2), model, params, vars);
-s = quantdiffObjectiveValue(mu, data(:,2), 3, x(2), 1);
+s = quantdiffObjectiveValue(mu, data(:,2), 3, x(2), 1, 1, params.fixI0);
 end
 
 function mu = trajectory(t, x, observedFirst, model, params, vars)

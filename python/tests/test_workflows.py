@@ -35,10 +35,10 @@ def quick(out):
 
 def test_quickstart_point_fit(quick):
     w = quick.windows[0]
-    assert abs(w.P[0] - 0.7718) < 2e-3                 # beta
-    assert abs(w.P[5] - 1.561) < 2e-2                  # NB dispersion alpha
-    assert abs(w.fval - (-846.4781)) < 1e-3
-    assert abs(w.composite[0] - 3.1645) < 1e-2         # R0 = beta / gamma
+    assert abs(w.P[0] - 0.77210) < 2e-3                 # beta
+    assert abs(w.P[5] - 1.6930) < 2e-2                  # NB dispersion alpha
+    assert abs(w.fval - (-845.43636)) < 1e-3
+    assert abs(w.composite[0] - 3.16561) < 1e-2         # R0 = beta / gamma
     assert w.fit_diagnostics["converged"]
     assert quick.accepted_bootstrap == quick.requested_bootstrap == 30
 
@@ -110,7 +110,7 @@ def test_flu_forecast_csv_target_times(tmp_path, available_rows):
 def test_fit_only(out):
     o = options_fit_SEIR_flu1918_dist1_3().copy(output_dir=out, B=10)
     r = q.run_fit(o, 1, 1, 17, seed=1, verbose=False, plot=False)
-    assert abs(r.windows[0].P[0] - 0.7718) < 2e-3 and r.forecastingperiod == 0
+    assert abs(r.windows[0].P[0] - 0.77210) < 2e-3 and r.forecastingperiod == 0
     assert r.windows[0].series[0].forecast2.shape[0] == 17
 
 

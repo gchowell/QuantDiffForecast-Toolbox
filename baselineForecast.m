@@ -43,7 +43,15 @@ if any(~isfinite(y))
 end
 Ndraws = 2 * ceil(Ndraws / 2);            % even, for antithetic pairs
 half = Ndraws / 2;
-rs = RandStream('mt19937ar', 'Seed', seed);
+if exist('OCTAVE_VERSION','builtin')
+    previousRng = rng;
+    restoreRng = onCleanup(@() rng(previousRng)); %#ok<NASGU>
+    rng(seed,'twister');
+    sampleIndex = @(n) randi(n,horizon,half);
+else
+    rs = RandStream('mt19937ar', 'Seed', seed);
+    sampleIndex = @(n) randi(rs,n,horizon,half);
+end
 
 info = struct('type', type, 'lastValue', y(end), 'nDiffs', n - 1, 'k', [], 'slope', NaN, ...
               'Ndraws', Ndraws, 'seed', seed);
@@ -52,7 +60,7 @@ switch lower(type)
     case 'flat_legacy'
         d = diff(y);
         sym = [d; -d];                                             % symmetrised increments
-        idx = randi(rs, numel(sym), horizon, half);                % horizon x half
+        idx = sampleIndex(numel(sym));                % horizon x half
         % sym(idx) follows sym's orientation when idx is a vector (horizon == 1),
         % so reshape BEFORE the cumulative sum; otherwise the sum would run across
         % draws instead of across horizons.
@@ -69,7 +77,7 @@ switch lower(type)
         mlog = coef(1) + b * (n + (1:horizon)');                   % extrapolated log level
         dl = diff(log(y + 1)) - b;                                 % detrended log increments
         sym = [dl; -dl];
-        idx = randi(rs, numel(sym), horizon, half);
+        idx = sampleIndex(numel(sym));
         paths = cumsum(reshape(sym(idx), horizon, half), 1);       % see note in the 'flat' branch
         fore = exp(mlog + [paths, -paths]) - 1;
     otherwise

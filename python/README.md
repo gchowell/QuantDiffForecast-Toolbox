@@ -177,7 +177,7 @@ Most lines translate mechanically. These nine places do not, and each one change
 
 ## 4. How the port was checked
 
-MATLAB was not available where the port was written, so it was validated against numbers the toolbox itself publishes: the reference constants inside its test files and the results stated in its README.
+The table below records historical comparisons from the original Python port. Since Python 0.1.2, fixed initial counts are conditioned on during fitting. In the revised 17-observation example with seed 1 and 300 refits, β = 0.77210, α = 1.69297, mean WIS = 49.29 and the 95% prediction intervals cover eight of ten held-out counts. The conditional point fit was also checked in GNU Octave.
 
 | Check | Reference | Python |
 | --- | --- | --- |
@@ -194,7 +194,7 @@ MATLAB was not available where the port was written, so it was validated against
 | Historical WIS ratio to trend and flat_legacy baselines | 0.30 and 0.11 | 0.30 and 0.11 |
 | Coverage: least squares, Poisson, negative binomial | 2, 6, 7 of 10 | 2, 6, 7 of 10 |
 
-`tests/` holds these as 36 automated checks: the two MATLAB no-fit test files ported one to one, and end-to-end runs of every estimation method, rolling windows, two observed series, comparison, ensemble, profile likelihood, simulation and recovery. A direct MATLAB-versus-Python run on your machine is still worth doing, and `demos/05_compare_with_matlab.py` automates it. Run the quick start in MATLAB (do not call `plotForecast_ODEModel` first, because it rewrites the Forecast CSV), then point the script at MATLAB's output folder:
+The test suite includes the two MATLAB no-fit test files ported one to one, and end-to-end runs of every estimation method, rolling windows, two observed series, comparison, ensemble, profile likelihood, simulation and recovery. A direct MATLAB-versus-Python run on your machine is still worth doing, and `demos/05_compare_with_matlab.py` automates it. Run the quick start in MATLAB (do not call `plotForecast_ODEModel` first, because it rewrites the Forecast CSV), then point the script at MATLAB's output folder:
 
 ```matlab
 rng(1, 'twister');
@@ -229,3 +229,8 @@ It prints PASS or FAIL for 21 comparisons in three groups:
 Please cite the original work: Chowell G, Bleichrodt A, Luo R. Parameter estimation and forecasting with quantified uncertainty for ordinary differential equation models using QuantDiffForecast: A MATLAB toolbox and tutorial. *Statistics in Medicine*. 2024;43(9):1826–1848. doi:10.1002/sim.10036.
 
 Distributed under CC0 1.0 Universal, like the MATLAB toolbox.
+
+
+### Reusing saved forecasts
+
+Give configurations with different fixed parameters, bounds, observation mappings or bootstrap settings distinct `opts.model.name` values. Separate display labels affect the printed table only. Comparison and ensemble readers check the fitting configuration and the numeric input file, including the outcome rows stored for scoring. They report a mismatch or missing configuration record before scoring. Regenerate older forecast files with `run_forecasting` to use them in a new comparison. The comparison seed controls newly generated runs and simulated baselines. A verified saved member retains its original draws.

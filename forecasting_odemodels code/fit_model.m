@@ -597,7 +597,8 @@ else
     % common policy. Extending tspan can change the adaptive mesh: the
     % calibration portion of F2 need not be bitwise identical to F1. AICc is
     % calculated from F1/fitcurve, not from this extended-horizon solve.
-    [tout2, F2] = ode15s(model.fc, timevect2, IC, options_ode, P, params.extra0);
+    rhs = @(t, state) model.fc(t, state, P, params.extra0);
+    [tout2, F2] = ode15s(rhs, timevect2, IC, options_ode);
     if size(F2,1) ~= numel(timevect2) || size(F2,2) ~= numel(IC) || ...
             numel(tout2) ~= numel(timevect2) || ...
             ~isequal(tout2(:),timevect2(:)) || ...

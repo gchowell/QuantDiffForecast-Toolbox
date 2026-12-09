@@ -105,23 +105,25 @@ R = struct('calibrationperiods', calibrationperiods1(:)', 'members', {modelNames
 needVars = {'forecast2', 'AICcs', 'MAECSS', 'MSECSS', 'PICSS', 'WISCSS', 'MAEFSS', 'MSEFSS', 'PIFSS', 'WISFSS', ...
             'timevect1', 'timevect2', 'timevect_all', 'data_all', 'data1', 'datalatest', 'forecastingperiod'};
 
+members = qdfForecastMembers(optionsHandles,fitIdx,basePath);
 for w = 1:nW
     windowsize1 = calibrationperiods1(w);
     curves = cell(1, K); AICc = nan(1, K); WISC = nan(1, K); S = cell(1, K);
     caddisease1 = ''; datatype1 = ''; dist1_1 = NaN;
 
     for k = 1:K
-        [cadfilename1_INP, caddisease_INP, datatype_INP, dist1_INP, ~, ~, model_INP, params_INP, vars_INP] = optionsHandles{k}();
-        dist1_k = dist1_INP; if ~isempty(method1) && method1 > 0, dist1_k = method1; end
-        fname = qdf_forecast_matname(cadfilename1_INP, model_INP.name, vars_INP.fit_index(fitIdx), params_INP.fixI0, ...
-                                     method1, dist1_k, tstart1, tend1, windowsize1, forecastingperiod1);
+        member = members{k};
+        params_INP = member.params;
+        method1 = member.method;
+        fname = qdf_forecast_matname(member.cad,member.modelName,member.index,params_INP.fixI0, ...
+                                     method1,member.dist,tstart1,tend1,windowsize1,forecastingperiod1);
         fpath = fullfile(outputDir, fname);
         if ~isfile(fpath)
             error('run_ensemble:missing', ['Result file for model %d (%s), window %d not found:\n  %s\n', ...
                 'Run Run_Forecasting_ODEModel(%s, %d, %d, %d, %d) first.'], k, modelNames{k}, windowsize1, fpath, ...
                 func2str(optionsHandles{k}), tstart1, tend1, windowsize1, forecastingperiod1);
         end
-        S{k} = load(fpath, needVars{:}, 'forecast1');                  % named variables only: no workspace dump
+        S{k} = qdfLoadForecastMember(fpath,member,needVars{:},'forecast1');                  % named variables only: no workspace dump
         missing = needVars(~isfield(S{k}, needVars));
         if ~isempty(missing)
             error('run_ensemble:vars', '%s lacks variables %s (written by an older runner?).', fname, strjoin(missing, ', '));
@@ -136,7 +138,7 @@ for w = 1:nW
         R.files{w, k} = fname;
         if k == 1
             baselineWindow = qdfBaselineWindow(params_INP);
-            caddisease1 = caddisease_INP; datatype1 = datatype_INP; dist1_1 = dist1_k;
+            caddisease1 = member.disease; datatype1 = member.datatype; dist1_1 = member.dist;
         elseif qdfBaselineWindow(params_INP) ~= baselineWindow
             error('run_ensemble:window','Ensemble members must share the baseline window.');
         end

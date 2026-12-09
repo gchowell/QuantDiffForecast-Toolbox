@@ -15,12 +15,12 @@ function results = qdfTestInitialConditions()
 %     2  a vars.initialFcn that returns vars.initial gives the same objective as
 %        no function at all
 %     3  reference value: the Poisson objective at beta = 0.76, N = 550000 agrees
-%        with an independent Python/SciPy calculation (-836.7267)
+%        with an independent Python/SciPy calculation (-835.1815)
 %     4  without the function, (beta, N) and (2 beta, 2 N) give the same objective
 %        (the redundancy the function removes)
 %     5  with S(0) = N - I(0), the objective changes when N changes at fixed
 %        beta/N, and the reference value at beta = 0.76/550, N = 1000 agrees with
-%        Python (2670.0961)
+%        Python (2671.6413)
 %     6  the fitted state is set to X0 whatever the function returns for it
 %     7  invalid results raise QuantDiffForecast:InvalidInitialFcn, and the
 %        optimizer interface returns Inf for such a trial
@@ -31,9 +31,9 @@ function results = qdfTestInitialConditions()
 %        window at row 21 with E(0) = 320/kappa = 608 and a population depleted
 %        by the 837 earlier cases
 %    10  objective values of that example agree with Python: the default function
-%        at beta = 0.58, I_0 = 8 (-859.7854), independent of parameter 6; the
+%        at beta = 0.58, I_0 = 8 (-858.2402), independent of parameter 6; the
 %        alternative with I_0 and E_0 as parameters at I_0 = 5.7, E_0 = 10.4
-%        (-859.9134), and equal to the original SEIR example at I_0 = 4, E_0 = 0
+%        (-858.3682), and equal to the original SEIR example at I_0 = 4, E_0 = 0
 %
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -48,7 +48,7 @@ data = load(fullfile(basePath, 'input', 'curve-flu1918SF.txt'));
 W = 17;
 
 model = struct('fc', @SEIR1, 'name', 'SEIR model');
-params = struct('label', {{'\beta', '\kappa', '\gamma', 'N'}}, 'num', 4, 'extra0', []);
+params = struct('label', {{'\beta', '\kappa', '\gamma', 'N'}}, 'num', 4, 'fixI0', 1, 'extra0', []);
 vars0 = struct('label', {{'S', 'E', 'I', 'R', 'C'}}, 'initial', [550000 - 4, 0, 4, 0, 4], ...
     'fit_index', 5, 'fit_diff', 1);
 method1 = 1;
@@ -74,7 +74,7 @@ fSame = parameterSearchODE(zOf(0.76, 550000));
 results = localAdd(results, '2 identity function', fPlain == fSame, sprintf('%.10g vs %.10g', fPlain, fSame));
 
 % 3 ---------------------------------------------------------------------------
-ref = -836.7267;
+ref = -835.1815;
 results = localAdd(results, '3 reference value', abs(fPlain - ref) < 1e-3 * abs(ref), sprintf('%.6f (Python %.4f)', fPlain, ref));
 
 % 4 ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ results = localAdd(results, '4 redundancy without function', abs(fScaled - fPlai
 vars = vars0; vars.initialFcn = coupled;
 fBig = parameterSearchODE(zOf(0.76, 550000));
 fSmall = parameterSearchODE(zOf(0.76 / 550, 1000));
-ref5 = 2670.0961;
+ref5 = 2671.6413;
 ok5 = abs(fBig - fPlain) < 1e-9 * abs(fPlain) && abs(fSmall - fBig) > 100 && abs(fSmall - ref5) < 1e-3 * abs(ref5);
 results = localAdd(results, '5 coupling', ok5, sprintf('N=550000: %.6f, N=1000 at the same beta/N: %.6f (Python %.4f)', fBig, fSmall, ref5));
 
@@ -149,12 +149,12 @@ results = localAdd(results, '9 example options file', ok9, sprintf('row 1: %s; r
 model = modelE; params = paramsE; vars = varsE; method1 = 1;
 fTied  = parameterSearchODE([0.58, 1/1.9, 1/4.1, 550000, 8, 4, y1, 1, 1]);
 fTied2 = parameterSearchODE([0.58, 1/1.9, 1/4.1, 550000, 8, 50, y1, 1, 1]);     % parameter 6 is not read by the default function
-refTied = -859.7854;
+refTied = -858.2402;
 % the alternative kept as a comment in the options file: I_0 and E_0 both parameters
 vars.initialFcn = @(p, x0, v) [p(4)-p(5)-p(6)-v.window.priorCum, p(6), p(5), v.window.priorCum, x0];
 fNested = parameterSearchODE([0.76, 1/1.9, 1/4.1, 550000, 4, 0, y1, 1, 1]);     % I_0 = 4, E_0 = 0: the original SEIR example
 fBoth   = parameterSearchODE([0.58, 1/1.9, 1/4.1, 550000, 5.7, 10.4, y1, 1, 1]);
-refBoth = -859.9134;
+refBoth = -858.3682;
 ok10 = abs(fTied - refTied) < 1e-3 * abs(refTied) && fTied == fTied2 && ...
     abs(fNested - fPlain) < 1e-9 * abs(fPlain) && abs(fBoth - refBoth) < 1e-3 * abs(refBoth);
 results = localAdd(results, '10 example objective values', ok10, ...

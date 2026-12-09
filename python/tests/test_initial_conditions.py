@@ -44,7 +44,7 @@ def test_2_identity_function():
 
 
 def test_3_reference_value():
-    assert abs(fPlain - (-836.7267)) < 1e-3 * 836.7267
+    assert abs(fPlain - (-835.1815)) < 1e-3 * 835.1815
 
 
 def test_4_redundancy_without_function():
@@ -55,7 +55,7 @@ def test_5_coupling():
     fBig = obj(mkvars(coupled), zOf(0.76, 550000))
     fSmall = obj(mkvars(coupled), zOf(0.76 / 550, 1000))
     assert abs(fBig - fPlain) < 1e-9 * abs(fPlain)
-    assert abs(fSmall - 2670.0961) < 1e-3 * 2670.0961
+    assert abs(fSmall - 2671.6413) < 1e-3 * 2671.6413
 
 
 def test_6_fitted_state_pinned():
@@ -97,10 +97,10 @@ def test_9_and_10_example_options():
     assert np.max(np.abs(IC - v.initial)) < 1e-9 and abs(IC[:4].sum() - p.initial[3]) < 1e-9
     f1 = obj(v, [0.58, 1 / 1.9, 1 / 4.1, 550000, 8, 4, y1, 1, 1], p, o.model)
     f2 = obj(v, [0.58, 1 / 1.9, 1 / 4.1, 550000, 8, 50, y1, 1, 1], p, o.model)
-    assert abs(f1 - (-859.7854)) < 1e-3 * 859.7854 and f1 == f2
+    assert abs(f1 - (-858.2402)) < 1e-3 * 858.2402 and f1 == f2
     v.initialFcn = lambda p, x0, v: [p[3] - p[4] - p[5] - v.window.priorCum[0], p[5], p[4],
                                      v.window.priorCum[0], x0]
     fNested = obj(v, [0.76, 1 / 1.9, 1 / 4.1, 550000, 4, 0, y1, 1, 1], p, o.model)
     fBoth = obj(v, [0.58, 1 / 1.9, 1 / 4.1, 550000, 5.7, 10.4, y1, 1, 1], p, o.model)
     assert abs(fNested - fPlain) < 1e-9 * abs(fPlain)
-    assert abs(fBoth - (-859.9134)) < 1e-3 * 859.9134
+    assert abs(fBoth - (-858.3682)) < 1e-3 * 858.3682

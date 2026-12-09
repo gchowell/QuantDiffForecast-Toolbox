@@ -1,4 +1,4 @@
-function [objfunction, scoringCurve] = quantdiffObjectiveValue(fitcurve, observations, method1, alpha, d)
+function [objfunction, scoringCurve] = quantdiffObjectiveValue(fitcurve, observations, method1, alpha, d, nSeries, fixI0)
 %QUANTDIFFOBJECTIVEVALUE Score a supplied curve without another ODE solve.
 % All six supported formulas are retained from parameterSearchODE, including:
 %   * 0.001 replacement for exact zeros (also for LS and SAD);
@@ -20,6 +20,11 @@ ydata = observations(:);
 if sum(yfit) == 0
     error('QuantDiffForecast:ZeroCurve', ...
         'The original objective assigns a penalty to a zero-sum curve.');
+end
+if nargin >= 7 && fixI0
+    keep = qdfInformativeRows(numel(ydata), nSeries, true);
+    yfit = yfit(keep);
+    ydata = ydata(keep);
 end
 yfit(yfit == 0) = 0.001;
 yg = max(ydata,0);

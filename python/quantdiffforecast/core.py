@@ -154,7 +154,16 @@ def observation_curve(states, vars):
 # ---------------------------------------------------------------------------
 # objective values
 # ---------------------------------------------------------------------------
-def objective_value(fitcurve, observations, method1, alpha, d):
+def _informative_rows(length, n_series, fix_initial):
+    if n_series < 1 or length % n_series:
+        raise QuantDiffForecastError("Observations must form equal-length series.")
+    keep = np.ones(length, dtype=bool)
+    if fix_initial and length:
+        keep[::length // n_series] = False
+    return keep
+
+
+def objective_value(fitcurve, observations, method1, alpha, d, n_series=1, fix_initial=False):
     """quantdiffObjectiveValue: the six objectives, including the 0.001
     replacement of exact zeros and the omitted likelihood constants."""
     yfit = np.asarray(fitcurve, dtype=float).ravel().copy()
@@ -164,6 +173,9 @@ def objective_value(fitcurve, observations, method1, alpha, d):
         raise QuantDiffForecastError("QuantDiffForecast:InvalidScoreInput")
     if yfit.sum() == 0:
         raise QuantDiffForecastError("QuantDiffForecast:ZeroCurve")
+    if fix_initial:
+        keep = _informative_rows(ydata.size, n_series, True)
+        yfit, ydata = yfit[keep], ydata[keep]
     yfit[yfit == 0] = 0.001
     yg = np.maximum(ydata, 0)
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
@@ -213,7 +225,8 @@ class ObjectiveContext:
         IC = initial_conditions(z, self.params, self.vars)
         states = solve_ode(self.model.fc, self.timevect, IC, z, self.params.extra0)
         fitcurve = observation_curve(states, self.vars)
-        obj = objective_value(fitcurve, self.ydata, self.method1, alpha, d)
+        obj = objective_value(fitcurve, self.ydata, self.method1, alpha, d,
+                              nfit, self.params.fixI0)
         return obj, fitcurve, states, IC
 
     def __call__(self, z):
@@ -265,20 +278,12 @@ def get_aicc(method1, dist1, params_num, fixI0_count, fval, n, fvalAdjust=0.0):
 
 
 def aicc_count_adjustment(method1, ydata, nSeries, fixI0, alpha=1.0, d=1.0):
-    """quantdiffAICcCountAdjustment: add sum(log y!) and remove the pinned
-    first points so count-likelihood AICc is a full log-likelihood."""
+    """Restore data-only constants for the rows included in the fitting objective.
+
+    alpha and d are retained for compatibility with existing callers.
+    """
     if method1 not in (1, 3, 4, 5):
         return 0.0
     y = np.asarray(ydata, dtype=float).ravel()
-    nT = y.size // nSeries
-    pinned = np.zeros(y.size, dtype=bool)
-    if fixI0 == 1:
-        pinned[::nT] = True
-    logfact = float(np.sum(gammaln(np.maximum(y[~pinned], 0) + 1)))
-    first = 0.0
-    if pinned.any():
-        y1 = y[pinned]
-        mu1 = y1.copy()
-        mu1[mu1 == 0] = 0.001
-        first = objective_value(mu1, y1, method1, alpha, d)
-    return logfact - first
+    keep = _informative_rows(y.size, nSeries, fixI0)
+    return float(np.sum(gammaln(np.maximum(y[keep], 0) + 1)))

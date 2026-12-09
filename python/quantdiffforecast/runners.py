@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import re
 import warnings
 from copy import copy
@@ -45,6 +46,7 @@ from .identifiability import bound_hit_fractions, pii, quantile_mcse
 from .noise import (estimate_laplace_scale, estimate_pearson_dispersion, negative_noise_share,
                     observation_draws)
 from .optimizer import fit_model
+from .provenance import forecast_config
 from .scoring import (QUANTILE_NAMES, compute_forecast_performance, compute_quantiles,
                       compute_wis, forecast_scores, mquantile)
 
@@ -213,6 +215,13 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
         rng = np.random.default_rng(seed)
 
     data = load_data(opts)
+    saved_config = None
+    if save:
+        try:
+            saved_config = forecast_config(opts, data)
+        except (pickle.PickleError, TypeError, RecursionError) as exc:
+            warnings.warn(f"Cannot record a reusable forecast configuration ({exc}). "
+                          "The forecast can still be inspected and scored directly.")
     nrows = data.shape[0]
     numparams = get_nparams(method1, dist1, int(np.sum(params.fixed == 0)),
                             nfit * (params.fixI0 == 0))
@@ -447,7 +456,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                     PIFSS=perf["PIF"][-1:, 1] if perf["PIF"].size else np.zeros(0),
                     WISFSS=WISFS[-1:, 1] if WISFS.size else np.zeros(0),
                     P_model1d=P_hat, Phatss_model1=Phatss,
-                    meta=json.dumps({"model": model.name, "options": opts.name, "method1": method1,
+                    meta=json.dumps({"forecast_config": saved_config, "model": model.name, "options": opts.name, "method1": method1,
                                      "dist1": dist1, "fit_index0": int(vars.fit_index[j]),
                                      "conditionBootstrapOnFirst": bool(condition_first),
                                      "caddisease": caddisease, "datatype": datatype}))

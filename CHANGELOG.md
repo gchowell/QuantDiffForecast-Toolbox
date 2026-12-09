@@ -2,6 +2,12 @@
 
 Versions follow the tags of this repository. Entries list what changed for a user of the toolbox.
 
+## Unreleased (Python package 0.1.2)
+
+- Fixed first observations initialize each fitted series and are excluded from its fitting objective, bootstrap refit objective, profile likelihood and AICc. Estimated initial states use every observation. Regenerate fixed-initial-state fits and intervals for the revised likelihood.
+- Model comparisons and ensembles verify the fitting settings and numeric input before accepting a saved member. Conflicting configurations sharing a filename produce an error. Assign distinct internal model names and regenerate older member forecasts to compare them.
+- Run `python -m pytest -q` from `python/`. In the documented MATLAB directory, run `qdfTestConditioningAndReuse`. In GNU Octave load the statistics and datatypes packages first. The regression fits the production objective with `fminsearch` and checks comparison scores with known draws.
+
 ## v2.0.0 (2026-11-26)
 
 The first tagged release. The 2024 tutorial paper and video describe the original workflow, which had no version number. This entry summarizes what the repository has gained since the paper; for individual changes, see the commit history.

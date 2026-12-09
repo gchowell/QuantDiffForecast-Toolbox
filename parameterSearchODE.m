@@ -27,7 +27,8 @@ try
     IC = quantdiffInitialConditions(z, params, vars);
     opts_ode = quantdiffODEOptions(IC);
 
-    [tout, states] = ode15s(model.fc, timevect, IC, opts_ode, z, params.extra0);
+    rhs = @(t, state) model.fc(t, state, z, params.extra0);
+    [tout, states] = ode15s(rhs, timevect, IC, opts_ode);
     if size(states,1) ~= numel(timevect) || ...
             size(states,2) ~= numel(IC) || numel(tout) ~= numel(timevect) || ...
             ~isequal(tout(:),timevect(:)) || ...
@@ -36,7 +37,8 @@ try
             'The ODE solve must return complete finite real states at the calibration times.');
     end
     fitcurve = quantdiffObservationCurve(states,vars);
-    objfunction = quantdiffObjectiveValue(fitcurve,ydata,method1,alpha,d);
+    fixI0 = isfield(params,'fixI0') && params.fixI0;
+    objfunction = quantdiffObjectiveValue(fitcurve,ydata,method1,alpha,d,numFitIndices,fixI0);
 catch ME
     if nargout > 1
         rethrow(ME);
