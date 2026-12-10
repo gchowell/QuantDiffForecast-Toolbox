@@ -4,7 +4,11 @@ import hashlib
 import inspect
 
 from joblib import hash as value_hash
-from joblib.externals import cloudpickle
+
+try:  # joblib 1.6 and later depend on the cloudpickle package
+    import cloudpickle
+except ImportError:  # earlier joblib releases carry their own copy
+    from joblib.externals import cloudpickle
 
 from .config import QuantDiffForecastError
 from .core import ode_profile

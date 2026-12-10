@@ -38,4 +38,4 @@ from .scoring import (compute_forecast_performance, compute_quantiles, compute_w
 from .simulate import run_practical_identifiability, run_simulate, summarize_identifiability
 from . import examples, models
 
-__version__ = "0.1.2"
+__version__ = "2.1.0"

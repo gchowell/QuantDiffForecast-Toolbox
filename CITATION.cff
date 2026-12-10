@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use QuantDiffForecast, please cite the tutorial paper below (preferred citation). To cite the exact software version you used, cite this release."
 title: "QuantDiffForecast: a MATLAB toolbox for parameter estimation and forecasting with quantified uncertainty for ordinary differential equation models"
 type: software
-version: "2.0.0"
-date-released: "2026-11-26"
+version: "2.1.0"
+date-released: "2026-12-10"
 license: CC0-1.0
 repository-code: "https://github.com/gchowell/QuantDiffForecast-Toolbox"
 keywords:

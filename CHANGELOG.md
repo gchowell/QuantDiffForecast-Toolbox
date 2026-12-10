@@ -2,11 +2,32 @@
 
 Versions follow the tags of this repository. Entries list what changed for a user of the toolbox.
 
-## Unreleased (Python package 0.1.2)
+One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
+
+## v2.1.0 (2026-12-10)
+
+### Rerun
 
 - Fixed first observations initialize each fitted series and are excluded from its fitting objective, bootstrap refit objective, profile likelihood and AICc. Estimated initial states use every observation. Regenerate fixed-initial-state fits and intervals for the revised likelihood.
 - Model comparisons and ensembles verify the fitting settings and numeric input before accepting a saved member. Conflicting configurations sharing a filename produce an error. Assign distinct internal model names and regenerate older member forecasts to compare them.
 - Run `python -m pytest -q` from `python/`. In the documented MATLAB directory, run `qdfTestConditioningAndReuse`. In GNU Octave load the statistics and datatypes packages first. The regression fits the production objective with `fminsearch` and checks comparison scores with known draws.
+
+### Added
+
+- **Python package** (`python/`, `quantdiffforecast`), a port of the MATLAB toolbox. It was numbered 0.1.1 (2026-11-27) and 0.1.2 (2026-12-09); from this release it takes the toolbox version.
+- **Point-forecast benchmark** across toolboxes (`benchmarkPointScores.m`, `docs/point-benchmark`).
+- **Named ensemble weight rules** (`ensembleWeightRule.m`, `relativeWisWeights.m`): equal, Akaike, inverse calibration WIS and softmax calibration WIS. The weights used by a pool are written to a file (`writeEnsembleWeights.m`).
+- **WIS from the 23 issued quantiles** (`wisFromQuantiles.m`).
+- **AICc table** with likelihood and penalty columns (`quantdiffAICcTable.m`).
+- **Checks:** `qdfTestConditioningAndReuse`, `qdfTestBootstrapInitial`, `qdfTestInfluenzaForecastOctave`, `testAICcLabels`, `testBenchmarkPointScores`, `testEnsembleWeightRules`, `testIssuedWIS`, `testPointForecastMedians` and `testProspectiveForecastCSV`.
+
+### Fixed
+
+- The Python package imports with joblib 1.6 and later. It imported `joblib.externals.cloudpickle`, which those releases no longer include.
+
+### Removed
+
+- The standalone Windows and Mac packages (`stand alone executable`).
 
 ## v2.0.0 (2026-11-26)
 

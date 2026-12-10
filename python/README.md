@@ -177,7 +177,7 @@ Most lines translate mechanically. These nine places do not, and each one change
 
 ## 4. How the port was checked
 
-The table below records historical comparisons from the original Python port. Since Python 0.1.2, fixed initial counts are conditioned on during fitting. In the revised 17-observation example with seed 1 and 300 refits, β = 0.77210, α = 1.69297, mean WIS = 49.29 and the 95% prediction intervals cover eight of ten held-out counts. The conditional point fit was also checked in GNU Octave.
+The table below records historical comparisons from the original Python port. Since version 2.1.0 (Python package 0.1.2 before the version numbers were unified), fixed initial counts are conditioned on during fitting. In the revised 17-observation example with seed 1 and 300 refits, β = 0.77210, α = 1.69297, mean WIS = 49.29 and the 95% prediction intervals cover eight of ten held-out counts. The conditional point fit was also checked in GNU Octave.
 
 | Check | Reference | Python |
 | --- | --- | --- |

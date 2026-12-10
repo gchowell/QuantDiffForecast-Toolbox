@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantdiffforecast"
-version = "0.1.2"
+version = "2.1.0"
 description = "Python port of the QuantDiffForecast MATLAB toolbox: ODE model fitting and forecasting with quantified uncertainty"
 readme = "README.md"
 requires-python = ">=3.9"
