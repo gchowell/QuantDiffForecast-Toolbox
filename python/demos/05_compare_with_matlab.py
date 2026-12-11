@@ -1,7 +1,8 @@
 """Check the Python port against a MATLAB run of the quick start.
 
-Step 1, in MATLAB (from the toolbox code folder). Do NOT call
-plotForecast_ODEModel before copying the files: it rewrites the Forecast CSV.
+Step 1, in MATLAB (from the toolbox code folder). Since version 2.1.0
+plotForecast_ODEModel rewrites the Forecast CSV with the same columns, so
+plotting first does not affect this comparison.
 
     rng(1, 'twister');
     Run_Forecasting_ODEModel(@options_forecast_SEIR_flu1918_dist1_3, 1, 1, 17, 10);

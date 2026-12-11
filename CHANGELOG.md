@@ -4,6 +4,22 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## Unreleased
+
+No change to fitted numbers, intervals or scores.
+
+### Changed
+
+- **Python example** `options_fit_SEIR_unreported_covid_spain_dist1_1` uses the model name of the MATLAB option set (`SEIR covid with underreporting`), so its output file names match MATLAB's. Files written earlier by this example carry the old name (`SEIR covid model with underreporting`).
+- **`make_readme_figures`** saves all eleven README figures. It adds a fit without forecasting and saves the displays of `plotFit_ODEModel`, `plotForecast_ODEModel` and `plotODEModel` next to the four comparison figures, then lists the files it updated.
+
+### Documentation
+
+- The README example figures were regenerated with conditional fitting, and their captions updated: the 17-observation negative-binomial forecast covers 8 of 10 held-out counts (7 in release 2.0.0), and the WIS ratio to the trend baseline is 0.29 (0.30).
+- The README lists the parameter-histogram CSV among the outputs and places the AICc notes after the outputs table.
+- `python/README.md`: current test, file and line counts; `baseline_window=7` in the own-model example; the full list of option sets that are not ported; the one CSV name that differs from MATLAB.
+- Comments in the options files list method 6 and describe the `dist1 = 2` variance factor as estimated from the Pearson residuals of the fit.
+
 ## v2.1.0 (2026-12-10)
 
 ### Rerun
@@ -24,6 +40,7 @@ One version number covers the MATLAB toolbox and the Python package. It is recor
 ### Fixed
 
 - The Python package imports with joblib 1.6 and later. It imported `joblib.externals.cloudpickle`, which those releases no longer include.
+- `plotForecast_ODEModel` keeps `model_median`, `predictive_median` and the point-forecast columns when it rewrites `Forecast-*.csv`. In v2.0.0 it wrote five columns.
 
 ### Removed
 
@@ -60,7 +77,7 @@ The first tagged release. The 2024 tutorial paper and video describe the origina
 ### Known limits
 
 - **The standalone Windows and Mac packages** in `stand alone executable` were last updated in April–May 2025 and do not include later changes to the MATLAB source.
-- **`plotForecast_ODEModel` rewrites `Forecast-*.csv`** with five columns, dropping `model_median`. Read the file before plotting if you need that column.
+- **`plotForecast_ODEModel` rewrites `Forecast-*.csv`** with five columns, dropping `model_median`. Read the file before plotting if you need that column. Fixed in v2.1.0.
 - **`Run_Forecasting_ODEModel2.m`** is a variant of the forecast runner used by the practical-identifiability study. A change to one runner does not carry over to the other.
 
 ## Before v2.0.0

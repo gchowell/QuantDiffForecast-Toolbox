@@ -81,12 +81,12 @@ function [cadfilename1,caddisease,datatype, dist1, numstartpoints,B, model, para
 %           dist1=1  Poisson noise (variance = mean)
 %           dist1=2  Negative binomial noise with var = factor1·mean
 %                    (factor1 estimated from the Pearson residuals of the fit)
-%                    (factor1 estimated empirically from the series; LSQ variant)
 %
 %     method1 = 1  MLE with Poisson errors          => dist1=1 (set automatically)
 %     method1 = 3  MLE NegBin: var = mean + α·mean  => dist1=3 (set automatically)
 %     method1 = 4  MLE NegBin: var = mean + α·mean^2=> dist1=4 (set automatically)
 %     method1 = 5  MLE NegBin: var = mean + α·mean^d=> dist1=5 (set automatically)
+%     method1 = 6  Sum of absolute deviations       => dist1=6 (Laplace noise, set automatically)
 %
 % Notes
 %   • MultiStart with a sensible 'numstartpoints' helps avoid local minima.
@@ -147,8 +147,8 @@ dist1=1; % Define dist1 which is the type of error structure. See below:
 %dist1=0; % Normal distribution to model error structure (method1=0)
 %dist1=1; % Poisson error structure (method1=0 OR method1=1)
 %dist1=2; % Neg. binomial error structure where var = factor1*mean where
-                  % factor1 is empirically estimated from the time series
-                  % data (method1=0)
+                  % factor1 is estimated from the Pearson residuals of
+                  % the fit (method1=0)
 %dist1=3; % MLE (Neg Binomial) with VAR=mean+alpha*mean  (method1=3)
 %dist1=4; % MLE (Neg Binomial) with VAR=mean+alpha*mean^2 (method1=4)
 %dist1=5; % MLE (Neg Binomial)with VAR=mean+alpha*mean^d (method1=5)

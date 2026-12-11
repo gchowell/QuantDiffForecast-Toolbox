@@ -20,7 +20,7 @@ To work on the code, or to run the tests and demos, install from a clone instead
 git clone https://github.com/gchowell/QuantDiffForecast-Toolbox.git
 cd QuantDiffForecast-Toolbox/python
 pip install -e ".[test]"
-python -m pytest -q         # 39 checks
+python -m pytest -q         # 89 checks
 ```
 
 ## Quick start
@@ -47,7 +47,7 @@ rng(1, 'twister');
 Run_Forecasting_ODEModel(forecastOptions, 1, 1, 17, 10);
 ```
 
-CSV files with the MATLAB file names, `.npz` files (in place of `.mat`) and PNG figures are written to `output/` in the folder you run from, as in MATLAB. The three example datasets are installed with the package and found by name; your own data files go in `input/` in the folder you run from, or in any folder you pass as `input_dir=`. The quick start (300 bootstrap refits, 6,000 predictive draws) takes about 40 seconds on two CPU cores and 75 seconds on one. Four runnable scripts are in `demos/`, including a template for your own model and data.
+CSV files with the MATLAB file names (one exception is listed in section 5), `.npz` files (in place of `.mat`) and PNG figures are written to `output/` in the folder you run from, as in MATLAB. The three example datasets are installed with the package and found by name; your own data files go in `input/` in the folder you run from, or in any folder you pass as `input_dir=`. The quick start (300 bootstrap refits, 6,000 predictive draws) takes about 40 seconds on two CPU cores and 75 seconds on one. Five runnable scripts are in `demos/`, including a template for your own model and data and a comparison with a MATLAB run.
 
 ![Ten-day forecast from the first 17 observations of the 1918 San Francisco influenza series](docs/images/forecast.png)
 
@@ -60,7 +60,7 @@ CSV files with the MATLAB file names, `.npz` files (in place of `.mat`) and PNG 
 | Profile likelihood | `Run_ProfileLikelihood_ODEModel(opts, 1, 17, struct('paramIndex', 1))` | `q.run_profile_likelihood(opts, 1, 17, paramIndex=[0])` |
 | Compare models | `quantdiffCompareForecasts(models, windows, 10, 'Run', true)` | `q.compare_forecasts(models, windows, 10, run=True)` |
 | Ensemble | `run_ensemble(models, labels, -1, 17, 10, 'name')` | `q.run_ensemble(models, labels, -1, 17, 10, "name")` |
-| Daily empirical baseline (set `opts.baseline_window=7` for custom daily options) | `baselineForecast(calib, 10, 'flat', 200, [], [], 7)` | `q.baseline_forecast(calib, 10, window=7)` |
+| Daily empirical baseline (set `baseline_window=7` in custom daily options) | `baselineForecast(calib, 10, 'flat', 200, [], [], 7)` | `q.baseline_forecast(calib, 10, window=7)` |
 | Score saved draws | `quantdiffForecastScores(draws, obs, 17, 10)` | `q.forecast_scores(draws, obs, 17, 10)` |
 | Simulate | `Run_simulate_ODEModel(opts, 30, 5)` | `q.run_simulate(opts, 30, 5, seed=1)` |
 | Parameter recovery | `Run_PracticalIdentifiability_ODEModel(opts, 30, 5, 20, [], dir)` | `q.run_practical_identifiability(opts, 30, 5, replicates=20, output_dir=dir)` |
@@ -90,8 +90,11 @@ opts = q.Options(
                     logscale=True, polish=True),
     vars=q.Vars(label=["S", "E", "I", "R", "C"], initial=[550000 - 4, 0, 4, 0, 4],
                 fit_index=[4], fit_diff=[1]),      # 0-based: state C, fitted through its increments
-    windowsize1=17, tstart1=1, tend1=1, getperformance=True, forecastingperiod=10)
+    windowsize1=17, tstart1=1, tend1=1, getperformance=True, forecastingperiod=10,
+    baseline_window=7)                             # daily counts: flat baseline = mean of the last 7
 ```
+
+`baseline_window` defaults to 1 (the last observation). The bundled daily examples set it to 7, like `params.baselineWindow = 7` in the MATLAB options files; without it the `WIS_baseline` and `relWIS` columns differ from the bundled quick start.
 
 With `fixI0=0`, each bootstrap dataset draws a new first observation from the fitted distribution for each series. With `fixI0=1`, each series keeps its observed initial value. To estimate initial states while conditioning bootstrap intervals on the recorded first observations, set `opts.params.conditionBootstrapOnFirst = True`. In every refit, `vars.window.firstObs` contains that replicate’s first row. Run `python -m pytest tests/test_bootstrap_initial.py` from the Python directory to reproduce the Poisson and repeated-dataset checks.
 
@@ -101,16 +104,16 @@ Estimation methods and noise models are unchanged: `method1` 0 (least squares, w
 
 # How the conversion was done
 
-## 1. Read the toolbox as a pipeline, not as 90 files
+## 1. Read the toolbox as a pipeline, not as 110 files
 
-The MATLAB code folder has about 19,000 lines in 88 files, but one pipeline runs through all of it:
+The MATLAB code folder has about 19,700 lines in 112 files, but one pipeline runs through all of it:
 
 ```
 options  ->  fit one window  ->  bootstrap refits  ->  predictive draws  ->  scores  ->  tables and figures
              (fit_model)        (AddErrorStructure)                       (computeWIS ...)
 ```
 
-About 30 files are options variants, three are test suites, and the two large runners (`Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`) are the same algorithm with horizon 0 or h. The plotters re-read saved files and redraw. Porting the pipeline once, and expressing the variants as data, is why the Python package is about 3,700 lines.
+Of these, 22 files are options variants, 15 are tests and test helpers (three of them the smoke-test suites), and the two large runners (`Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`) are the same algorithm with horizon 0 or h. The plotters re-read saved files and redraw. Porting the pipeline once, and expressing the variants as data, is why the Python package is about 4,200 lines.
 
 | MATLAB files | Python module | Contents |
 | --- | --- | --- |
@@ -121,7 +124,7 @@ About 30 files are options variants, three are test suites, and the two large ru
 | `AddErrorStructure`, `estimatePearsonDispersion`, `estimateLaplaceScale`, `quantdiffNegativeNoiseShare` | `noise.py` | Bootstrap and predictive noise |
 | `computeforecastperformance`, `computeWIS`, `computeQuantiles`, `quantdiffForecastScores`, `computeScoresFromQuantiles` | `scoring.py` | MAE, MSE, coverage, WIS, per-lead scores |
 | `baselineForecast` | `baseline.py` | Flat and trend baselines |
-| `quantdiffPII`, `boundHitFractions`, `quantileMCSE` | `identifiability.py` | Interval-width and bound diagnostics |
+| `quantdiffPII`, `boundHitFractions`, `quantileMCSE` (a local function in the runners) | `identifiability.py` | Interval-width and bound diagnostics |
 | `Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`, `Run_Forecasting_ODEModel2`, `qdf_forecast_matname` | `runners.py` | One rolling-window engine behind `run_fit` and `run_forecasting` |
 | `plotFit_ODEModel`, `plotForecast_ODEModel`, `plotODEModel` | `plotting.py` | matplotlib figures |
 | `Run_ProfileLikelihood_ODEModel` | `profile.py` | Adaptive profile walk, crossing refinement, status rules |
@@ -177,7 +180,7 @@ Most lines translate mechanically. These nine places do not, and each one change
 
 ## 4. How the port was checked
 
-The table below records historical comparisons from the original Python port. Since version 2.1.0 (Python package 0.1.2 before the version numbers were unified), fixed initial counts are conditioned on during fitting. In the revised 17-observation example with seed 1 and 300 refits, β = 0.77210, α = 1.69297, mean WIS = 49.29 and the 95% prediction intervals cover eight of ten held-out counts. The conditional point fit was also checked in GNU Octave.
+The table below records historical comparisons from the original Python port. Since version 2.1.0 (Python package 0.1.2 before the version numbers were unified), fixed initial counts are conditioned on during fitting. In the revised 17-observation example with seed 1 and 300 refits, β = 0.7721, α = 1.693, mean WIS = 49.29 and the 95% prediction intervals cover eight of ten held-out counts. The same example in MATLAB with `rng(1, 'twister')` gives β = 0.7721, mean WIS = 46.69 and the same coverage; the WIS difference is of the size seen between Python seeds (49.29, 47.75 and 46.86 for seeds 1 to 3). The conditional point fit was also checked in GNU Octave.
 
 | Check | Reference | Python |
 | --- | --- | --- |
@@ -194,7 +197,7 @@ The table below records historical comparisons from the original Python port. Si
 | Historical WIS ratio to trend and flat_legacy baselines | 0.30 and 0.11 | 0.30 and 0.11 |
 | Coverage: least squares, Poisson, negative binomial | 2, 6, 7 of 10 | 2, 6, 7 of 10 |
 
-The test suite includes the two MATLAB no-fit test files ported one to one, and end-to-end runs of every estimation method, rolling windows, two observed series, comparison, ensemble, profile likelihood, simulation and recovery. A direct MATLAB-versus-Python run on your machine is still worth doing, and `demos/05_compare_with_matlab.py` automates it. Run the quick start in MATLAB (do not call `plotForecast_ODEModel` first, because it rewrites the Forecast CSV), then point the script at MATLAB's output folder:
+The test suite includes the two MATLAB no-fit test files ported one to one, and end-to-end runs of every estimation method, rolling windows, two observed series, comparison, ensemble, profile likelihood, simulation and recovery. A direct MATLAB-versus-Python run on your machine is still worth doing, and `demos/05_compare_with_matlab.py` automates it. Run the quick start in MATLAB, then point the script at MATLAB's output folder. Since version 2.1.0 `plotForecast_ODEModel` rewrites the Forecast CSV with the same columns, so plotting first no longer affects the comparison:
 
 ```matlab
 rng(1, 'twister');
@@ -215,13 +218,14 @@ It prints PASS or FAIL for 21 comparisons in three groups:
 
 ## 5. Differences and what is not ported
 
-- **Random streams differ.** Point estimates, objective values and AICc are deterministic and match. Bootstrap intervals and scores match to Monte Carlo error.
+- **Random streams differ.** Point estimates, objective values and AICc are deterministic and are expected to match to optimizer and ODE-solver tolerance (group B in section 4). Bootstrap intervals and scores match to Monte Carlo error.
+- **File names.** One CSV name differs: the parameter-histogram file drops the backslash of a TeX label, so MATLAB's `\beta-histogram-rollingwindow-*.csv` is `beta-histogram-rollingwindow-*.csv` in Python.
 - **Local optimizer.** L-BFGS-B replaces fmincon's SQP (section 2). Exit flags are mapped to fmincon's convention: 1 converged, 2 stopped on no further progress, 0 limit reached.
 - **Parallelism** is over bootstrap refits (`n_jobs`), not over the start points of one fit. `params.useParallel` is accepted and ignored.
 - **`numericalAudit`** (the per-refit optimizer record saved in MATLAB's `.mat` files) is reduced to the accepted/unresolved bootstrap counts and the point fit's diagnostics (`res.windows[i].fit_diagnostics`).
 - **Profile likelihood**: the `simulate` option (synthetic-data experiment inside the profiler) is not ported; use `run_simulate` to create the data first.
 - **`summarize_identifiability`** reports the recovery columns of the MATLAB summary but does not check the noise sidecar files.
-- **Not ported:** the figure scripts `make_readme_figures`, `plot_PL_1918_examples` and `plotPracticalIdentifiabilityResults` (their computations are available through the functions above), the profile-likelihood option sets B, E and F (C is included as a pattern), `GetAdjustedFontSize`, `initialParams` (unused), and the standalone Windows/Mac executables.
+- **Not ported:** the figure scripts `make_readme_figures`, `plot_PL_1918_examples` and `plotPracticalIdentifiabilityResults` (their computations are available through the functions above), the profile-likelihood option sets B, E and F (C is included as a pattern), the option sets `options_fit_SEIR1`, `options_fit_SEIR_flu1918` and `options_forecast_SEIR_flu1918`, `GetAdjustedFontSize` and `initialParams` (unused). The standalone Windows/Mac executables were removed from the repository in version 2.1.0.
 - **Figures** are saved as PNG and closed. Pass `show=True` to a plot function, or call `matplotlib.pyplot.show()`, for interactive windows.
 
 ## Citation and license

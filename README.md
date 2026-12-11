@@ -29,7 +29,7 @@ For a short installation check, run `qdfSmokeTest(2)`. It fits and plots a forec
 
 ## Python version
 
-A Python port of the toolbox is in [`python/`](python/). It runs the same workflows (fitting, forecasting, forecast scores, model comparison, ensembles, profile likelihood and simulation studies) with NumPy, SciPy, pandas and matplotlib, and needs no MATLAB toolboxes. Install it with Python 3.9 or later:
+A Python port of the toolbox is in [`python/`](python/). It runs the same workflows (fitting, forecasting, forecast scores, model comparison, ensembles, profile likelihood and simulation studies) with NumPy, SciPy, pandas, matplotlib and joblib, and needs no MATLAB toolboxes. Install it with Python 3.9 or later:
 
 ```bash
 pip install "git+https://github.com/gchowell/QuantDiffForecast-Toolbox.git#subdirectory=python"
@@ -45,9 +45,9 @@ res = q.run_forecasting(options_forecast_SEIR_flu1918_dist1_3(), 1, 1, 17, 10, s
 print(res.windows[0].series[0].performance_forecasting)
 ```
 
-Results are written to `output/` in the folder you run from. CSV files have the same names and columns as the MATLAB ones, and `.npz` files replace `.mat` files. Point estimates match the MATLAB toolbox; bootstrap intervals and forecast scores agree to Monte Carlo error, because MATLAB and NumPy draw different random numbers from the same seed.
+Results are written to `output/` in the folder you run from. CSV files have the same names and columns as the MATLAB ones, and `.npz` files replace `.mat` files. The one exception is the parameter-histogram CSV, whose Python name drops the backslash of a TeX label such as `\beta`. Point estimates are deterministic and are expected to match the MATLAB toolbox to optimizer tolerance. Bootstrap intervals and forecast scores agree to Monte Carlo error, because MATLAB and NumPy draw different random numbers from the same seed.
 
-The port has been checked against the reference values in this toolbox's tests and the results reported in this README. A direct comparison with a MATLAB run is pending. See [`python/README.md`](python/README.md) for the MATLAB-to-Python function table, how to define your own model, and how the port was made.
+The port has been checked against the reference values in this toolbox's tests and the results reported in this README. A direct comparison with a MATLAB run is pending, and `python/demos/05_compare_with_matlab.py` automates it. See [`python/README.md`](python/README.md) for the MATLAB-to-Python function table, how to define your own model, and how the port was made.
 
 ## Quick start
 
@@ -339,7 +339,8 @@ All paths below are relative to `forecasting_odemodels code/output/`. A forecast
 | `scores-comparison-<name>-perhorizon.csv`, `-byhorizon.csv`, `-summary.csv` | Model comparison at each target, by lead across origins, and across all shared targets. `quantdiffCompareForecasts` writes these by default. |
 | `quantile-*.csv`, `StateVars-*.csv` | The plotter exports 23 predictive quantiles from 0.01 to 0.99. State files summarize bootstrap trajectories. In rolling runs, successive windows reuse the same state CSV filename. Run one start at a time to keep one state CSV per origin. |
 | `parameters-rollingwindow-*.csv`, `parameters-composite-*.csv` | Point estimates from the observed data and 2.5th/97.5th bootstrap percentiles. For a derived quantity, the central estimate is its value at the observed-data fit. |
-| `AICc-*.csv` | AICc, its two additive components and the count of estimated quantities. |
+| `AICc-*.csv` | AICc, its two additive components and the count of estimated quantities. See [Interpreting AICc exports](#interpreting-aicc-exports). |
+| `<label>-histogram-rollingwindow-*.csv` | Ten-bin histogram of the bootstrap estimates of each estimated model parameter and window. `BinEdges` holds the bin centers and `Counts` the bin counts. The prefix is the parameter label, for example `\beta`. Written when `printscreen1 = 1`. |
 | `SCIs-rollingwindow-*.csv`, `PII*-rollingwindow-*.csv` | Log width, optimizer-box width, normalized width, range fraction, selected scale and bound-hit fractions. |
 | `MCSEs-rollingwindow-*.csv` | Monte Carlo standard errors of interval endpoints and log width, estimated by resampling the bootstrap estimates 500 times. `_SE_bootmean` is the standard error of the bootstrap mean. |
 | `bootstraps-ODEModel-*.mat`, `parameters-ODEModel-*.mat` | Bootstrap estimates and noise details in the former. Parameter summaries, `param_bootmedian`, `estimOutsideCI` and optimizer diagnostics (`numericalAudit`) in the latter. |
@@ -348,6 +349,10 @@ All paths below are relative to `forecasting_odemodels code/output/`. A forecast
 | `results_W<W>_rep<r>.mat`, `recovery_summary.csv` | Results for each simulated replicate and the recovery summary in the study folder. |
 
 The runners report requested, accepted and unresolved bootstrap fits. Unresolved refits can still enter interval estimates, so inspect `numericalAudit` before interpreting narrow intervals. Save the seed, options file, release or source revision, and outputs together. Changing `B`, parameter bounds or optimizer settings can reuse the same filenames.
+
+### Interpreting AICc exports
+
+The rolling AICc table reports `neg2_log_likelihood` and `complexity_penalty`. Their sum is AICc. The penalty is 2k + 2k(k+1)/(n_eff−k−1), where k counts estimated quantities and n_eff counts informative observations. Compare fits on the same response, observation rows and initial-condition convention. The Gaussian and Laplace legacy columns place normalization constants in `AICc part2`. Use the named columns for cross-toolbox comparisons. Older MATLAB workspaces without a verifiable informative sample size report missing components for these two methods.
 
 ## Adding a model
 
@@ -378,7 +383,7 @@ A composite function receives a matrix with one row per parameter draw and retur
 
 ## Example visualizations
 
-The first four figures show an example fit to the 1918 San Francisco influenza series. In the fit and forecast panels, the first 17 observations cover days 0–16 and the ten held-out observations cover days 17–26. In plots labeled $C'(t)$, a plotted value represents the daily increment of the cumulative case state. These screenshots illustrate the toolbox displays. The four comparisons below have a separate regeneration script.
+The first four figures show an example fit to the 1918 San Francisco influenza series. In the fit and forecast panels, the first 17 observations cover days 0–16 and the ten held-out observations cover days 17–26. In plots labeled $C'(t)$, a plotted value represents the daily increment of the cumulative case state. These are the toolbox's own displays, drawn by the fit and forecast plotters. `make_readme_figures` saves them together with the four comparisons below.
 
 <table>
   <tr>
@@ -403,7 +408,7 @@ The first four figures show an example fit to the 1918 San Francisco influenza s
   </tr>
 </table>
 
-The archived figures use the earlier fitting convention. The next four figures use the shipped 1918 options and the same input series. From the code folder, run `make_readme_figures(true)` to recompute five forecasts and one profile likelihood and write these four PNGs to `docs/images/`. Calling `make_readme_figures` without an argument reuses completed results in `output/readme_figures_cache.mat`. [Figure script](forecasting_odemodels%20code/make_readme_figures.m)
+Every figure in this section was generated with the current code (conditional fitting, release 2.1.0) and seed 1, and the numbers in the captions come from that run. The next four figures use the shipped 1918 options and the same input series. From the code folder, run `make_readme_figures(true)` to regenerate all eleven figures of this section. It recomputes five forecasts, one fit without forecasting and one profile likelihood, saves the plotter displays and the four comparisons to `docs/images/`, and lists the files it updated. Its console summary gives the coverage and WIS values quoted in the captions. Calling `make_readme_figures` without an argument reuses the results in `output/readme_figures_cache.mat` and the runs saved in `output/`. [Figure script](forecasting_odemodels%20code/make_readme_figures.m)
 
 <p align="center">
   <img src="docs/images/forecast_by_calibration_length.png" alt="Ten-day SEIR forecasts from the first 14, 17 and 20 observations with 50% and 95% prediction intervals" width="100%"><br>
@@ -412,14 +417,14 @@ The archived figures use the earlier fitting convention. The next four figures u
 
 <p align="center">
   <img src="docs/images/noise_model_comparison.png" alt="The same SEIR forecast under least squares with normal noise, Poisson likelihood and negative-binomial likelihood" width="100%"><br>
-  <sub>Three methods fitted to days 0–16 and scored on days 17–26. The 95% prediction intervals contain 2 of 10 counts for least squares with Gaussian noise, 6 of 10 for Poisson, and 7 of 10 for negative binomial (<a href="#estimation-methods-and-observation-models">methods</a>)</sub>
+  <sub>Three methods fitted to days 0–16 and scored on days 17–26. The 95% prediction intervals contain 2 of 10 counts for least squares with Gaussian noise, 6 of 10 for Poisson, and 8 of 10 for negative binomial (<a href="#estimation-methods-and-observation-models">methods</a>)</sub>
 </p>
 
 <table>
   <tr>
     <td width="62%" align="center">
       <img src="docs/images/baseline_comparison.png" alt="SEIR forecast compared with the flat and trend baselines, with weighted interval score by forecast horizon" width="100%"><br>
-      <sub>At lead h, each curve shows mean WIS over leads 1 through h. Over all ten days the SEIR-to-baseline WIS ratios are 0.30 for trend and 0.11 for the historical <code>flat_legacy</code> baseline (<a href="#baselines-and-forecast-ensembles">baselines</a>)</sub>
+      <sub>At lead h, each curve shows mean WIS over leads 1 through h. Over all ten days the SEIR-to-baseline WIS ratios are 0.29 for trend and 0.11 for the historical <code>flat_legacy</code> baseline (<a href="#baselines-and-forecast-ensembles">baselines</a>)</sub>
     </td>
     <td width="38%" align="center">
       <img src="docs/images/profile_likelihood_beta.png" alt="Profile likelihood of the transmission rate with the 95% threshold and interval" width="100%"><br>
@@ -439,7 +444,7 @@ The archived figures use the earlier fitting convention. The next four figures u
 
 ![Example state-variable trajectories and uncertainty summaries](docs/images/stateVars.png)
 
-**Forecast performance.** Scores for the 17-observation quick-start forecast. Each point summarizes leads 1 through h, so the last point of each curve equals row 10 of `performance-forecasting-*.csv`. The 95% coverage curve ends at 70% (7 of 10 days). [Forecast plotter](forecasting_odemodels%20code/plotForecast_ODEModel.m)
+**Forecast performance.** Scores for the 17-observation quick-start forecast. Each point summarizes leads 1 through h, so the last point of each curve equals row 10 of `performance-forecasting-*.csv`. The 95% coverage curve ends at 80% (8 of 10 days) and mean WIS over the ten days is 46.69. [Forecast plotter](forecasting_odemodels%20code/plotForecast_ODEModel.m)
 
 ![Cumulative MAE, MSE, 95% prediction interval coverage and WIS for the 17-observation quick-start forecast](docs/images/forecastingPerformance.png)
 
@@ -494,7 +499,3 @@ For background on fitting dynamic models and quantifying uncertainty, see [Chowe
 ## License
 
 This toolbox is distributed under CC0 1.0 Universal. [License](LICENSE)
-
-## Interpreting AICc exports
-
-The rolling AICc table reports `neg2_log_likelihood` and `complexity_penalty`. Their sum is AICc. The penalty is 2k + 2k(k+1)/(n_eff−k−1), where k counts estimated quantities and n_eff counts informative observations. Compare fits on the same response, observation rows and initial-condition convention. The Gaussian and Laplace legacy columns place normalization constants in `AICc part2`. Use the named columns for cross-toolbox comparisons. Older MATLAB workspaces without a verifiable informative sample size report missing components for these two methods.

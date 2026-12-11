@@ -151,6 +151,8 @@ def options_fit_SEIR_unreported_covid_spain_dist1_3():
 def options_fit_SEIR_unreported_covid_spain_dist1_1():
     o = options_fit_SEIR_unreported_covid_spain_dist1_3()
     o.method1, o.dist1, o.name = 1, 1, "options_fit_SEIR_unreported_covid_spain_dist1_1"
+    # The MATLAB Poisson option set uses this model name, so the output file names match.
+    o.model = Model(SEIR_unreported, "SEIR covid with underreporting")
     return o
 
 

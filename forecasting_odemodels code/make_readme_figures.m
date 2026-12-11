@@ -1,11 +1,25 @@
 function make_readme_figures(rerun)
-%MAKE_README_FIGURES  Generate the additional example figures shown in README.md.
+%MAKE_README_FIGURES  Generate every example figure shown in README.md.
 %
 %   make_readme_figures          run what is missing, then draw and save the figures
 %   make_readme_figures(true)    discard the cached results and rerun everything
 %
 %   Place this file in 'forecasting_odemodels code' and run it with that folder
-%   on the MATLAB path. It writes four PNG files to <repository>/docs/images:
+%   on the MATLAB path. It writes eleven PNG files to <repository>/docs/images.
+%
+%   Seven are the toolbox's own displays, saved from the plotters:
+%
+%     model_fit.png                       plotFit_ODEModel: fit to days 0-16
+%     parameters.png                      plotFit_ODEModel: bootstrap distribution
+%                                         of the estimated parameter
+%     R0.png                              plotFit_ODEModel: bootstrap distribution
+%                                         of the composite parameter
+%     stateVars.png                       plotFit_ODEModel: state trajectories
+%     forecast.png                        plotForecast_ODEModel: 10-day forecast
+%     forecastingPerformance.png          plotForecast_ODEModel: scores by horizon
+%     model_solutions.png                 plotODEModel: trajectories before fitting
+%
+%   Four are comparisons drawn by this script:
 %
 %     forecast_by_calibration_length.png  10-day SEIR forecasts made from the
 %                                         first 14, 17 and 20 observations
@@ -16,15 +30,20 @@ function make_readme_figures(rerun)
 %                                         trend baselines, with WIS by horizon
 %     profile_likelihood_beta.png         profile likelihood of beta
 %
-%   The script calls the shipped options files unchanged (five forecast runs and
-%   one profile), so the runs use the bootstrap settings in those files. Results
-%   are summarized into output/readme_figures_cache.mat after every run; a
-%   second call only redraws the figures. The runners call "close all", so all
-%   figures are drawn after the last run.
+%   The script calls the shipped options files unchanged (five forecast runs,
+%   one fit without forecasting and one profile), so the runs use the bootstrap
+%   settings in those files. Results are summarized into
+%   output/readme_figures_cache.mat after every run; a second call only redraws
+%   the figures, using the cache and the runs saved in output/. The runners and
+%   plotters call "close all", so each plotter's figures are saved and closed
+%   before the next call, and the comparison figures are drawn last. A plotter
+%   figure that cannot be produced is reported in the summary at the end and
+%   does not stop the other figures.
 %
 %   Data: daily influenza counts, San Francisco 1918 (input/curve-flu1918SF.txt).
 
 if nargin < 1 || isempty(rerun), rerun = false; end
+t0 = now;      % files in docs/images written after this time count as updated
 
 % <============================================================================>
 % <=========================== Settings =======================================>
@@ -101,6 +120,59 @@ end
 calib0 = data(1:W0, :);
 Bflat  = summarizeDraws(baselineForecast(calib0, H, 'flat_legacy',  6000, 1), calib0, data, H);
 Btrend = summarizeDraws(baselineForecast(calib0, H, 'trend', 6000, 1), calib0, data, H);
+
+% <============================================================================>
+% <============== Toolbox displays: figures drawn by the plotters =============>
+% <============================================================================>
+% Each plotter starts with "close all", so its figures are found, saved and
+% closed before the next plotter is called. The figures are identified by their
+% axis labels, not by figure number. Sizes are in pixels.
+
+fitOpts = @options_fit_SEIR_flu1918_dist1_3;        % plotFit_ODEModel and plotODEModel need fit-type options
+fcOpts  = @options_forecast_SEIR_flu1918_dist1_3;   % the 'nb17' run above
+
+% Fit without forecasting: model_fit, parameters, R0, stateVars
+try
+    fitFile = fullfile(outDir, savedRunName(fitOpts, W0, 0));
+    if rerun || ~isfile(fitFile)
+        fprintf('\n===== make_readme_figures: fit without forecasting =====\n');
+        rng(seed, 'twister');
+        Run_Fit_ODEModel(fitOpts, 1, 1, W0);
+    end
+    plotFit_ODEModel(fitOpts, 1, 1, W0);
+    saveDisplay(findDisplay('YLabel', '(t)', []),          [845 575],  fullfile(imgDir, 'model_fit.png'));
+    saveDisplay(findDisplay('YLabel', 'Frequency', false), [1210 528], fullfile(imgDir, 'parameters.png'));
+    saveDisplay(findDisplay('YLabel', 'Frequency', true),  [808 545],  fullfile(imgDir, 'R0.png'));
+    saveDisplay(findall(groot, 'Type', 'figure', 'Number', 500), [1193 487], fullfile(imgDir, 'stateVars.png'));
+catch ME
+    warning('make_readme_figures:fitDisplays', 'The fit plotter figures were not completed: %s', ME.message);
+end
+close all
+
+% Quick-start forecast: forecast, forecastingPerformance
+try
+    fcFile = fullfile(outDir, savedRunName(fcOpts, W0, H));
+    if ~isfile(fcFile)      % summarized in the cache, but the saved run is no longer in output/
+        fprintf('\n===== make_readme_figures: quick-start forecast (saved run missing) =====\n');
+        rng(seed, 'twister');
+        Run_Forecasting_ODEModel(fcOpts, 1, 1, W0, H);
+    end
+    plotForecast_ODEModel(fcOpts, 1, 1, W0, H);
+    saveDisplay(findDisplay('YLabel', '(t)', []), [808 494],  fullfile(imgDir, 'forecast.png'));
+    saveDisplay(findDisplay('YLabel', 'WIS', []), [1185 897], fullfile(imgDir, 'forecastingPerformance.png'));
+catch ME
+    warning('make_readme_figures:forecastDisplays', 'The forecast plotter figures were not completed: %s', ME.message);
+end
+close all
+
+% Trajectories before fitting: model_solutions (random parameter draws, so seeded)
+try
+    rng(seed, 'twister');
+    plotODEModel(fitOpts);
+    saveDisplay(findDisplay('Title', 'zoomed', []), [1174 658], fullfile(imgDir, 'model_solutions.png'));
+catch ME
+    warning('make_readme_figures:explorationDisplay', 'The model exploration figure was not completed: %s', ME.message);
+end
 
 close all
 
@@ -261,7 +333,26 @@ fprintf('%-10s %-12d %-22.0f %.2f\n', 'flat',  Bflat.W,  Bflat.coverage,  Bflat.
 fprintf('%-10s %-12d %-22.0f %.2f\n', 'trend', Btrend.W, Btrend.coverage, Btrend.wis(end));
 fprintf('Profile of beta: MLE %.4g, %.0f%% interval [%.4g, %.4g], status: %s\n', ...
     PLres.mle, level, PLres.CI(1), PLres.CI(2), PLres.status);
-fprintf('\nFigures saved in %s\n', imgDir);
+
+% Every README figure, and whether this call wrote it.
+readmeFigures = {'model_fit.png', 'forecast.png', 'parameters.png', 'R0.png', ...
+    'forecast_by_calibration_length.png', 'noise_model_comparison.png', ...
+    'baseline_comparison.png', 'profile_likelihood_beta.png', ...
+    'model_solutions.png', 'stateVars.png', 'forecastingPerformance.png'};
+fprintf('\n%-38s %s\n', 'README figure', 'this call');
+nUpdated = 0;
+for k = 1:numel(readmeFigures)
+    info = dir(fullfile(imgDir, readmeFigures{k}));
+    updated = ~isempty(info) && info(1).datenum >= t0 - 2/86400;
+    nUpdated = nUpdated + updated;
+    if updated, status = 'updated'; else, status = 'NOT updated'; end
+    fprintf('%-38s %s\n', readmeFigures{k}, status);
+end
+fprintf('\n%d of %d figures saved in %s\n', nUpdated, numel(readmeFigures), imgDir);
+if nUpdated < numel(readmeFigures)
+    warning('make_readme_figures:incomplete', ...
+        '%d README figure(s) were not updated; see the warnings above.', numel(readmeFigures) - nUpdated);
+end
 
 end
 
@@ -328,6 +419,63 @@ for k = 1:numel(tags)
     top = max(top, max(R.(tags{k}).hi95));
 end
 ytop = 1.1 * max(maxObs, min(top, 2.5 * maxObs));
+end
+
+function name = savedRunName(optionsHandle, W, H)
+% MAT file a runner saves for the first fitted series of rows 1..W with horizon
+% H (H = 0 for Run_Fit_ODEModel). The first nine outputs are the same for fit
+% and forecast options, and the options function sets the global method1.
+global method1
+[cad, ~, ~, dist, ~, ~, model, params, vars] = optionsHandle();
+if ~isempty(method1) && method1 > 0, dist = method1; end   % same rule as the runners
+name = qdf_forecast_matname(cad, model.name, vars.fit_index(1), params.fixI0, method1, dist, 1, 1, W, H);
+end
+
+function fig = findDisplay(prop, text, needLegend)
+% First open figure with an axes whose prop ('XLabel', 'YLabel' or 'Title')
+% contains text. needLegend = true or false also requires the figure to have,
+% or not to have, a legend; [] accepts both. Returns an empty handle when no
+% figure matches.
+fig = gobjects(0);
+figs = findall(groot, 'Type', 'figure');
+for k = 1:numel(figs)
+    hasLegend = ~isempty(findall(figs(k), 'Type', 'legend'));
+    if ~isempty(needLegend) && needLegend ~= hasLegend, continue; end
+    axs = findall(figs(k), 'Type', 'axes');
+    for a = 1:numel(axs)
+        if contains(labelText(axs(a).(prop)), text)
+            fig = figs(k);
+            return
+        end
+    end
+end
+end
+
+function txt = labelText(h)
+% Text of an axis label or title as one character vector (the plotters set
+% labels from character vectors, cell arrays and string arrays).
+try
+    txt = char(strjoin(reshape(string(h.String), 1, []), ' '));
+catch
+    txt = '';
+end
+end
+
+function saveDisplay(fig, sizePx, file)
+% Give a plotter figure a fixed size and save it. A missing figure is reported
+% and leaves the existing file unchanged.
+if isempty(fig) || ~isgraphics(fig(1))
+    warning('make_readme_figures:displayNotFound', ...
+        'The figure for %s was not found among the open figures; the file was not updated.', file);
+    return
+end
+fig = fig(1);
+try
+    set(fig, 'Units', 'pixels', 'Position', [60 60 sizePx], 'Color', 'white');
+catch
+    % a docked figure keeps its size
+end
+saveFigure(fig, file);
 end
 
 function saveFigure(fig, file)

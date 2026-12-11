@@ -51,8 +51,8 @@ dist1=1; % Define dist1 which is the type of error structure. See below:
 %dist1=0; % Normal distribution to model error structure (method1=0)
 %dist1=1; % Poisson error structure (method1=0 OR method1=1)
 %dist1=2; % Neg. binomial error structure where var = factor1*mean where
-                  % factor1 is empirically estimated from the time series
-                  % data (method1=0)
+                  % factor1 is estimated from the Pearson residuals of
+                  % the fit (method1=0)
 %dist1=3; % MLE (Neg Binomial) with VAR=mean+alpha*mean  (method1=3)
 %dist1=4; % MLE (Neg Binomial) with VAR=mean+alpha*mean^2 (method1=4)
 %dist1=5; % MLE (Neg Binomial)with VAR=mean+alpha*mean^d (method1=5)

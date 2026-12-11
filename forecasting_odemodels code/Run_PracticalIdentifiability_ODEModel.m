@@ -23,7 +23,7 @@ function Run_PracticalIdentifiability_ODEModel(options_pass,windowsize1_pass,fac
 %
 %   Examples:
 %     Run_PracticalIdentifiability_ODEModel(@options_forecast_PII_EXPO_r_dist1_3, 30, 5, 20)
-%     Run_PracticalIdentifiability_ODEModel(@options_forecast_PII_SEIR_dist1_5, 30, [0.5 1.5], 20)
+%     Run_PracticalIdentifiability_ODEModel(@options_forecast_PII_EXPO_r_dist1_5, 30, [0.5 1.5], 20)
 %
 %   Reproducibility and the window-size design: the random stream is seeded
 %   with the replicate number (rng(r,'twister')) before each simulation, and
