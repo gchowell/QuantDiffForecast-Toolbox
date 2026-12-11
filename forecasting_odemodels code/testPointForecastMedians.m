@@ -11,10 +11,13 @@ assert(isequal(T.predictive_median,[qc(:,12);qf(:,12)]));
 assert(isequal(T.model_median,[6;2;6]));
 assert(isequal(T.point_score_uses_model_median,0*ones(3,1)));
 assert(isequal(T.point_forecast,[0;0;12]));
-evalc('[~,~,~,~,~,~,mse,mae]=computeforecastperformance(cal,obs,T.predictive_median,predictive,2);');
+% Outputs are assigned here, outside the evalc string, and are not named mse or mae:
+% a variable created inside evalc is unknown when MATLAB parses this file, so with the
+% Deep Learning Toolbox installed mae(:,2) was read as a call to its function mae.
+[~,~,~,~,~,~,~,mseF,maeF]=evalc('computeforecastperformance(cal,obs,T.predictive_median,predictive,2)');
 err=obs(2:end,2)-T.point_forecast(2:end);
-assert(max(abs(mae(:,2)-cumsum(abs(err))./(1:2)'))<1e-12);
-assert(max(abs(mse(:,2)-cumsum(err.^2)./(1:2)'))<1e-12);
+assert(max(abs(maeF(:,2)-cumsum(abs(err))./(1:2)'))<1e-12);
+assert(max(abs(mseF(:,2)-cumsum(err.^2)./(1:2)'))<1e-12);
 % A model's weight is shared by its draws. This 75/25 pool has unequal draw counts.
 members = {struct('forecast1',[1 2 3;4 5 6]),struct('forecast1',[20;30])};
 assert(isequal(qdfPooledModelMedian(members,[0.75 0.25],2),[2;5]));

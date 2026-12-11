@@ -8,6 +8,10 @@ One version number covers the MATLAB toolbox and the Python package. It is recor
 
 No change to fitted numbers, intervals or scores.
 
+### Fixed
+
+- **`testPointForecastMedians.m`** stopped with `Invalid syntax for calling function 'mae'` on installations with the Deep Learning Toolbox. Its `mse` and `mae` variables were created inside an `evalc` string, so MATLAB read `mae(:,2)` as a call to the toolbox function of that name. The outputs are now assigned outside the string under other names.
+
 ### Changed
 
 - **Python example** `options_fit_SEIR_unreported_covid_spain_dist1_1` uses the model name of the MATLAB option set (`SEIR covid with underreporting`), so its output file names match MATLAB's. Files written earlier by this example carry the old name (`SEIR covid model with underreporting`).
