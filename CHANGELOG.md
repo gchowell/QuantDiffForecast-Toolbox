@@ -4,6 +4,31 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v2.2.0 (2026-12-14)
+
+This release closes the four remaining differences from GrowthPredict (v1.2.1) that sat in this toolbox: the solver tolerances of the Python package, the search-scale default, the guards of the observation noise and the evaluation of the method 5 likelihood.
+
+### Rerun
+
+- **Python results.** The Python package solves the ODE at tighter tolerances, so objective values, AICc and estimates change in about the fifth or sixth digit, and bootstrap intervals and scores within Monte Carlo error. On the 17-observation 1918 influenza forecasts (least squares, Poisson and negative binomial, seed 1, B = 60) the estimate of beta changed by at most 0.0015% and AICc by at most 0.00005. Saved Python forecasts carry the former solver profile: comparisons and ensembles ask for them to be regenerated. MATLAB results are not affected by this item.
+- **Fits with `method1 = 5`** in MATLAB and Python. The likelihood is evaluated differently. Estimates of a well-determined fit move at the precision of the optimizer (2e-5 in the example above); intervals of a weakly determined `alpha` or `d`, and any fit with `alpha` near its lower bound, can change more.
+- **Your own options files without `params.logscale`.** They now search on the log scale. Add `params.logscale = false;` to keep the former linear search. Every shipped options file sets the field, apart from `options_fit_SEIR_flu1918_PL_C.m`, which is used with the profile-likelihood runner and that runner sets the scale itself.
+- Nothing else. For methods 0, 1, 3, 4 and 6 a seeded MATLAB run gives the same numbers as before.
+
+### Fixed
+
+- **Method 5 likelihood** (`quantdiffObjectiveValue.m`, `objective_value` in Python). The negative-binomial term `gammaln(y+m) - gammaln(m)` subtracts two nearly equal numbers when the size `m = mu^(2-d)/alpha` is large, that is when `alpha` is small: the objective was off by about 1e-4 at `alpha = 1e-4`, 1e-2 at `alpha = 1e-6` and 1 at the lower bound `alpha = 1e-8` for counts in the tens of thousands, against a likelihood-ratio threshold of 1.92. For a size above 1e4 the term is now taken from Stirling's series, which has no such difference, and the logarithms of small odds use `log1p`. The error is below 1e-9 over the whole range, down to the Poisson limit. Methods 3 and 4 share the subtraction but with a smaller size: for method 3 the error is about 2e-4 at `alpha = 1e-6` and reaches 1e-2 only at the lower bound with counts in the tens of thousands, and for method 4 it stays below 2e-6; they are unchanged.
+- **Observation noise without over-dispersion** (`AddErrorStructure.m`, `add_error_structure`). A negative binomial whose variance does not exceed its mean was drawn with an infinite or negative size parameter and gave `NaN`: `dist1 = 2` with a factor of 1 or less, and methods 3 to 5 when `alpha*mean^(d-1)` is below rounding error. Those draws are now Poisson, the limit. Non-finite draws stop with `QuantDiffForecast:AddErrorStructure:InvalidDraws`, and an unsupported `dist1` with `QuantDiffForecast:AddErrorStructure:UnsupportedDist` (it returned zeros). The random numbers of every other case are unchanged, so seeded runs reproduce.
+
+### Changed
+
+- **`params.logscale` defaults to `true`** when the field is omitted or empty, in `fit_model.m` and in `Params` of the Python package. It was `false`.
+- **Python ODE tolerances**: RelTol 1e-8 and AbsTol 1e-10 (were 1e-6 and 1e-8), the values of the Python port of GrowthPredict; the solver profile is `quantdiff-consistent-v2`. With LSODA the former values left the objective off by 3e-6 on the bundled SEIR example and by 8e-5 on a generalized logistic fit that GrowthPredict reproduces to 6e-8 at the new values. `quantdiffODEOptions.m` is unchanged: the evidence is for the SciPy solver only.
+
+### Added
+
+- **Checks:** `qdfTestNoiseAndLikelihood.m`, a plain function for MATLAB and GNU Octave, and `python/tests/test_noise_and_likelihood.py` with the same numbers.
+
 ## v2.1.1 (2026-12-14)
 
 ### Rerun

@@ -20,7 +20,7 @@ To work on the code, or to run the tests and demos, install from a clone instead
 git clone https://github.com/gchowell/QuantDiffForecast-Toolbox.git
 cd QuantDiffForecast-Toolbox/python
 pip install -e ".[test]"
-python -m pytest -q         # 106 checks
+python -m pytest -q         # 113 checks
 ```
 
 ## Scoring incomplete forecasts
@@ -134,7 +134,7 @@ Of these, 22 files are options variants, 16 are tests and test helpers (three of
 | `Run_ProfileLikelihood_ODEModel` | `profile.py` | Adaptive profile walk, crossing refinement, status rules |
 | `quantdiffCompareForecasts`, `run_ensemble`, `ensembleWeights`, `getensemble_linearpool_from_curves` | `compare.py` | Model comparison and linear-pool ensembles |
 | `Run_simulate_ODEModel`, `Run_PracticalIdentifiability_ODEModel`, `summarizeIdentifiability` | `simulate.py` | Simulation and parameter-recovery studies |
-| `qdfTestForecastScores`, `qdfTestInitialConditions`, `qdfSmokeTest*` | `tests/` | pytest versions of the same checks |
+| `qdfTestForecastScores`, `qdfTestInitialConditions`, `qdfTestNoiseAndLikelihood`, `qdfSmokeTest*` | `tests/` | pytest versions of the same checks |
 
 ## 2. The translation decisions that matter
 
@@ -146,7 +146,7 @@ Most lines translate mechanically. These nine places do not, and each one change
 
 **Indexing.** Positions inside arrays are 0-based: `vars.fit_index = [4]` is MATLAB's `5`, and `p[3]` is `p(4)`. Window starts (`tstart1`, `tend1`) remain 1-based row numbers of the data file, because the README, the file names and the scientific description all speak of "rows 1–17". File names still write `fit_index-5`, so MATLAB and Python outputs can be laid side by side.
 
-**`ode15s` becomes LSODA.** `scipy.integrate.odeint` (LSODA) switches between a stiff BDF method and a non-stiff Adams method, with the toolbox's tolerances (RelTol 1e-6, AbsTol 1e-8). MATLAB's `NonNegative` option has no SciPy equivalent, so `solve_ode` emulates it: the right-hand side is evaluated at `max(x, 0)` and a state at zero is not allowed to decrease. The `QDF_ODE_TOL` global override becomes the context manager `ode_tolerances(rtol, atol)`.
+**`ode15s` becomes LSODA.** `scipy.integrate.odeint` (LSODA) switches between a stiff BDF method and a non-stiff Adams method, at RelTol 1e-8 and AbsTol 1e-10 (version 2.2.0). MATLAB's `ode15s` runs at 1e-6 and 1e-8; with LSODA those values left the objective off in the fifth or sixth digit, so the Python tolerances are tighter, as in the Python port of GrowthPredict. MATLAB's `NonNegative` option has no SciPy equivalent, so `solve_ode` emulates it: the right-hand side is evaluated at `max(x, 0)` and a state at zero is not allowed to decrease. The `QDF_ODE_TOL` global override becomes the context manager `ode_tolerances(rtol, atol)`.
 
 **`fmincon` + `MultiStart` becomes a multi-start L-BFGS-B.** SciPy has no MultiStart, so `fit_model` loops over the same start points (Latin hypercube over the box plus jittered copies of the seed) and keeps the best local solution. Everything that makes the MATLAB optimizer robust is reproduced: free coordinates mapped to the unit box, optional log10 search, objective divided by its value at the seed, failed ODE solves ranked above every valid value, the rescale pass, the stationarity check, the Nelder–Mead polish and the confirmation step. The local solver itself was a judgment call. SciPy's SQP (`SLSQP`) has no step-size stopping rule like fmincon's `StepTolerance`, and on this finite-difference objective one bootstrap refit ran for 185,000 evaluations. L-BFGS-B reaches the same optima (objective values agreeing to six significant digits or better on six test problems) and stops reliably. `params.optimOptions = {"Algorithm": "SLSQP"}` selects SLSQP.
 

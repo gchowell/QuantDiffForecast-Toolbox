@@ -2,7 +2,7 @@
 
 QuantDiffForecast fits ordinary differential equation (ODE) models to one or more observed time series in MATLAB. It estimates parameters, generates short-term forecasts with prediction intervals, and evaluates forecasts against held-out observations. The quick start uses daily influenza counts from San Francisco in 1918. A second example fits reported COVID-19 cases in Spain. You can use your own model by specifying its equations and how each observed series relates to a model state.
 
-**Version 2.1.1.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 2.2.0.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
@@ -320,7 +320,8 @@ The named quick-start options and the default forecast options enable parallel l
 
 | Optional field | Default when omitted | Purpose |
 | --- | --- | --- |
-| `params.useParallel`, `params.logscale` | `false`, `false` | Parallel local fits and log-scale search, respectively |
+| `params.useParallel` | `false` | Parallel local fits |
+| `params.logscale` | `true` | Log-scale search of the coordinates with a positive lower bound. Set `false` for a linear search. The default was `false` before version 2.2.0 |
 | `params.optimOptions` | `[]` | Override selected `fmincon` settings |
 | `params.polish` | `false` | Try Nelder–Mead refinement and retain an improved objective |
 | `params.polish_gradient_tol`, `params.polish_budget` | `1e-2`, `100` | Refinement gradient threshold and evaluation budget per free parameter |
@@ -458,6 +459,7 @@ Every figure in this section was generated with conditional fitting in release 2
 | --- | --- |
 | Check input validation | `qdfSmokeTest([7 8])` checks that unsupported methods and negative count observations are caught. |
 | Exercise the main workflows | `qdfSmokeTest()` runs the first eight tests. `qdfSmokeTest2()` adds ten checks, including multiple series and rolling windows. `qdfSmokeTest3(1:3)` covers recovery plotting, a fit with three free model parameters and a profile of κ. `qdfSmokeTest3(4)` fits and plots the bundled Spain under-reporting example using the first 60 observations. |
+| Check the observation noise and the method 5 likelihood | Run `qdfTestNoiseAndLikelihood` in the MATLAB code directory (in Octave after `pkg load statistics`). It compares the likelihood with a reference summed without large differences, down to the Poisson limit, and checks the noise draws without over-dispersion and the two input errors. [Noise and likelihood checks](forecasting_odemodels%20code/qdfTestNoiseAndLikelihood.m) |
 | Check bootstrap inference for an estimated initial state | From the MATLAB code directory run `qdfTestBootstrapInitial`. In Octave, run `pkg load statistics` first. The check refits the Poisson accumulator, tests all seven observation distributions across two series and estimates coverage at a known mean. |
 | Check both initial-state settings on prospective influenza forecasts in Octave | After `pkg load statistics`, run `qdfTestInfluenzaForecastOctave`. It fits 17 observations and checks the next 10 dates using Octave’s LSODE and Nelder–Mead solvers. In MATLAB, `testProspectiveForecastCSV` exercises the native runner and CSV export. |
 | Check initial conditions without fitting | `qdfTestInitialConditions()` checks state initialization and objective values against reference values. [Initial-condition checks](forecasting_odemodels%20code/qdfTestInitialConditions.m) |

@@ -26,8 +26,14 @@ from .config import QuantDiffForecastError
 # ODE tolerances (quantdiffODEOptions): RelTol 1e-6, AbsTol 1e-8, NonNegative.
 # The MATLAB global QDF_ODE_TOL override becomes a context manager.
 # ---------------------------------------------------------------------------
-_ODE_TOL = {"rtol": 1e-6, "atol": 1e-8}
-ODE_PROFILE_ID = "quantdiff-consistent-v1"
+# RelTol 1e-8 / AbsTol 1e-10 since v2.2.0 (the Python port of GrowthPredict uses the
+# same values). MATLAB solves with ode15s at 1e-6 / 1e-8; with LSODA those values left
+# the objective off in the fifth digit: the least-squares fit of the generalized
+# logistic model to rows 1-20 of the U.S. mpox series scored 317768.6 at 1e-6 and
+# 317792.5 at 1e-8 for the same parameters. The profile id changes with the
+# tolerances, so forecasts saved with the former ones are not reused silently.
+_ODE_TOL = {"rtol": 1e-8, "atol": 1e-10}
+ODE_PROFILE_ID = "quantdiff-consistent-v2"
 
 
 @contextlib.contextmanager
@@ -192,9 +198,39 @@ def objective_value(fitcurve, observations, method1, alpha, d, n_series=1, fix_i
             obj = -np.sum(gammaln(yg + m) - gammaln(m) + ydata * np.log(alpha * yfit)
                           - (ydata + m) * np.log(1 + alpha * yfit))
         elif method1 == 5:
-            m = (1.0 / alpha) * yfit ** (2 - d)
-            obj = -np.sum(gammaln(yg + m) - gammaln(m) + ydata * np.log(alpha * yfit ** (d - 1))
-                          - (ydata + m) * np.log(1 + alpha * yfit ** (d - 1)))
+            # Same likelihood as before, with size m = yfit**(2-d)/alpha and odds
+            # v = alpha*yfit**(d-1), evaluated in logs as in quantdiffObjectiveValue.m
+            # (v2.2.0). The former form,
+            #   gammaln(yg+m) - gammaln(m) + ydata*log(v) - (ydata+m)*log(1+v),
+            # subtracts two nearly equal log-gammas when m is large (alpha near its
+            # lower bound, the Poisson limit): the error is about eps*m*log(m), 1e-5
+            # for m = 1e10 and 1e-1 for m = 1e14.
+            logOdds = np.log(alpha) + (d - 1) * np.log(yfit)
+            logSize = np.log(yfit) - logOdds
+            large = logSize > np.log(1e4)
+            terms = np.zeros_like(yfit)
+            # Size above 1e4: gammaln(m+y) - gammaln(m) - y*log(m) from Stirling's series,
+            #   (m+y-1/2)*log1p(y/m) - y + (1/(m+y) - 1/m)/12,
+            # whose next term is below 3e-15 for m > 1e4. No difference of large numbers.
+            mL = np.exp(logSize[large])
+            y = yg[large]
+            correction = (mL + y - 0.5) * np.log1p(y / mL) - y + (1 / (mL + y) - 1 / mL) / 12
+            v = np.exp(logOdds[large])
+            ratio = np.ones_like(v)
+            nz = v != 0
+            ratio[nz] = np.log1p(v[nz]) / v[nz]
+            terms[large] = correction + y * np.log(yfit[large]) - y * np.log1p(v) - yfit[large] * ratio
+            # other sizes: keep log(size) even if the size underflows
+            lm = logSize[~large]
+            m = np.exp(lm)
+            x = logOdds[~large]
+            y = yg[~large]
+            rising = np.zeros_like(m)
+            pos = y > 0
+            rising[pos] = gammaln(m[pos] + y[pos]) - gammaln(1 + m[pos]) + lm[pos]
+            soft = np.log1p(np.exp(-np.abs(x)))
+            terms[~large] = rising - ydata[~large] * (np.maximum(-x, 0) + soft) - m * (np.maximum(x, 0) + soft)
+            obj = -np.sum(terms)
         elif method1 == 6:
             obj = np.sum(np.abs(ydata - yfit))
         else:

@@ -15,6 +15,9 @@ function [P, residual, fitcurve, forecastcurve, timevect2,initialguess,fval,F1,F
 %                                   which conditions problems whose parameters span
 %                                   several orders of magnitude. Bounds, start points
 %                                   and all outputs stay in the original scale.
+%                                   This is the default when the field is omitted or
+%                                   empty (v2.2.0; it was false). Set it to false for a
+%                                   linear search.
 %   paramsX.scaleObjective false -> the objective handed to fmincon is NOT divided by
 %                                   its value at the seed (see below). Default true.
 %   paramsX.polish         true  -> after MultiStart, run a derivative-free Nelder-Mead
@@ -183,7 +186,9 @@ mid = (LB + UB)/2;
 nanZ = isnan(z0); if any(nanZ), z0(nanZ) = mid(nanZ); end
 
 % --- option flags ---
-useLog   = isfield(params, 'logscale') && ~isempty(params.logscale) && params.logscale;
+% Default true since v2.2.0 (as in GrowthPredict and in the shipped options files): the
+% search is linear only when the options file sets params.logscale = false.
+useLog   = ~isfield(params, 'logscale') || isempty(params.logscale) || params.logscale;
 scaleObj = ~(isfield(params, 'scaleObjective') && ~isempty(params.scaleObjective) && ~params.scaleObjective);
 doPolish = isfield(params, 'polish') && ~isempty(params.polish) && params.polish;
 polishGradTol = localOption(params, 'polish_gradient_tol', 1e-2);   % polish only if |grad| exceeds this

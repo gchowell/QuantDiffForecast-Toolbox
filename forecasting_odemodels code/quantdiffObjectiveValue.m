@@ -67,14 +67,34 @@ switch method1
         case 5
             % MLE Negative binomial (negative log-likelihood) where sigma^2=mean+alpha*mean^d;
 
-            % Vectorized via the same gammaln identity, with
-            % m = (1/alpha)*yfit.^(2-d).
-            m = (1./alpha).*yfit.^(2-d);
-            sum1 = sum( gammaln(yg+m) - gammaln(m) ...
-                        + ydata.*log(alpha.*yfit.^(d-1)) ...
-                        - (ydata + m).*log(1+alpha.*yfit.^(d-1)) );
+            % Same likelihood as before, with size m = (1/alpha)*yfit.^(2-d) and
+            % odds v = alpha*yfit.^(d-1), evaluated in logs (v2.2.0). The former form,
+            %   gammaln(yg+m) - gammaln(m) + ydata.*log(v) - (ydata+m).*log(1+v),
+            % subtracts two nearly equal log-gammas when m is large (alpha near its
+            % lower bound, the Poisson limit): the error is about eps*m*log(m), 1e-5
+            % for m = 1e10 and 1e-1 for m = 1e14.
+            logOdds = log(alpha) + (d-1).*log(yfit);
+            logSize = log(yfit)-logOdds;
+            large = logSize > log(1e4);
+            terms = zeros(size(yfit));
+            % Size above 1e4: gammaln(m+y) - gammaln(m) - y*log(m) from Stirling's series,
+            %   (m+y-1/2)*log1p(y/m) - y + (1/(m+y) - 1/m)/12,
+            % whose next term is below 3e-15 for m > 1e4. No difference of large numbers.
+            mL = exp(logSize(large));
+            y = yg(large);
+            correction = (mL+y-0.5).*log1p(y./mL) - y + (1./(mL+y) - 1./mL)/12;
+            v = exp(logOdds(large));
+            ratio = ones(size(v)); nz = v~=0;
+            ratio(nz) = log1p(v(nz))./v(nz);
+            terms(large) = correction + y.*log(yfit(large)) - y.*log1p(v) - yfit(large).*ratio;
+            % Sizes up to 1e4: log-gammas, keeping log(size) even if the size underflows.
+            lm = logSize(~large); m = exp(lm); x = logOdds(~large); y = yg(~large);
+            rising = zeros(size(m)); pos = y>0;
+            rising(pos) = gammaln(m(pos)+y(pos)) - gammaln(1+m(pos)) + lm(pos);
+            soft = log1p(exp(-abs(x)));
+            terms(~large) = rising - ydata(~large).*(max(-x,0)+soft) - m.*(max(x,0)+soft);
 
-            objfunction=-sum1;
+            objfunction=-sum(terms);
 
         case 6
 

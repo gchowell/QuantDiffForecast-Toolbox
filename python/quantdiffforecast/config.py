@@ -68,7 +68,7 @@ class Params:
     composite_name: str = ""
     extra0: Any = None
     # optimizer settings (all optional, same meaning as in fit_model.m)
-    logscale: bool = False
+    logscale: bool = True             # v2.2.0: on unless set to False (it was off unless set)
     scaleObjective: bool = True
     optimOptions: Optional[dict] = None
     useParallel: bool = False         # kept for compatibility; use n_jobs in the runners

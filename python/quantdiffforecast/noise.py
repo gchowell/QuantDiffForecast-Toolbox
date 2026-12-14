@@ -12,6 +12,8 @@ import math
 
 import numpy as np
 
+from .config import QuantDiffForecastError
+
 
 def add_error_structure(yi, M, dist1, factor1, d, rng):
     """Draw M noisy observation curves around a fitted curve.
@@ -43,14 +45,31 @@ def add_error_structure(yi, M, dist1, factor1, d, rng):
             var1 = mean1 + factor1 * mean1 ** 2
         else:
             var1 = mean1 + factor1 * mean1 ** d
-        p1 = mean1 / var1
-        r1 = mean1 * p1 / (1 - p1)
-        draws = rng.negative_binomial(r1, p1).astype(float)
+        # Without over-dispersion (VAR <= mean, up to rounding) the negative binomial
+        # has an infinite or negative size: draw its limit, the Poisson, there (v2.2.0,
+        # as in AddErrorStructure.m). Every other element is drawn as before.
+        over = var1 > mean1 * (1 + 1e-10)
+        if np.all(over):
+            p1 = mean1 / var1
+            r1 = mean1 * p1 / (1 - p1)
+            draws = rng.negative_binomial(r1, p1).astype(float)
+        else:
+            draws = np.empty(lam.shape)
+            draws[~over] = rng.poisson(mean1[~over])
+            if np.any(over):
+                p1 = mean1[over] / var1[over]
+                r1 = mean1[over] * p1 / (1 - p1)
+                draws[over] = rng.negative_binomial(r1, p1)
     elif dist1 == 6:
         U = rng.random(lam.shape) - 0.5
         draws = lam - factor1 * np.sign(U) * np.log(1 - 2 * np.abs(U))
     else:
-        raise ValueError(f"Unsupported error structure dist1 = {dist1}")
+        raise QuantDiffForecastError(
+            f"QuantDiffForecast:AddErrorStructure:UnsupportedDist: dist1 = {dist1} is not supported; use 0 to 6.")
+    if not np.all(np.isfinite(draws)):
+        raise QuantDiffForecastError(
+            "QuantDiffForecast:AddErrorStructure:InvalidDraws: non-finite draws were generated "
+            f"(dist1 = {dist1}, factor1 = {factor1}). Check the fitted curve and the noise parameters.")
     curves[1:, :] = draws
     return curves
 
