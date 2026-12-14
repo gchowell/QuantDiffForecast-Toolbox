@@ -1,6 +1,13 @@
 function F = qdfLoadForecastMember(path, member, varargin)
-% Read the fields and their provenance from the same saved forecast.
-F = load(path,'forecastConfig','data',varargin{:});
+% MATLAB warns for each absent name passed to load. Check the file first,
+% then let each caller validate its required fields after provenance checks.
+available = who('-file',path);
+metadata = {'forecastConfig','data'};
+F = struct();
+if all(ismember(metadata,available))
+    requested = varargin(ismember(varargin,available));
+    F = load(path,metadata{:},requested{:});
+end
 if ~isfield(F,'forecastConfig') || ~isfield(F,'data') || ...
         ~isfield(F.forecastConfig,'version') || F.forecastConfig.version ~= member.config.version
     error('QuantDiffForecast:unverifiedForecast', ...

@@ -20,8 +20,12 @@ To work on the code, or to run the tests and demos, install from a clone instead
 git clone https://github.com/gchowell/QuantDiffForecast-Toolbox.git
 cd QuantDiffForecast-Toolbox/python
 pip install -e ".[test]"
-python -m pytest -q         # 89 checks
+python -m pytest -q         # 106 checks
 ```
+
+## Scoring incomplete forecasts
+
+Keep a consecutive unit time index and use `np.nan` for an unavailable held-out value. The coverage through lead *h* requires every outcome from 1 through *h*. Missing values leave later cumulative percentages undefined. An individual lead still gets a score when its observation is available. See the [worked example](../docs/complete-coverage.md). Run `python -m pytest -q tests/test_complete_coverage.py` to check these rules.
 
 ## Quick start
 
@@ -104,16 +108,16 @@ Estimation methods and noise models are unchanged: `method1` 0 (least squares, w
 
 # How the conversion was done
 
-## 1. Read the toolbox as a pipeline, not as 110 files
+## 1. Follow one analysis through the toolbox
 
-The MATLAB code folder has about 19,700 lines in 112 files, but one pipeline runs through all of it:
+The MATLAB code folder contains about 20,000 lines in 115 files. Every forecast follows the same steps.
 
 ```
 options  ->  fit one window  ->  bootstrap refits  ->  predictive draws  ->  scores  ->  tables and figures
              (fit_model)        (AddErrorStructure)                       (computeWIS ...)
 ```
 
-Of these, 22 files are options variants, 15 are tests and test helpers (three of them the smoke-test suites), and the two large runners (`Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`) are the same algorithm with horizon 0 or h. The plotters re-read saved files and redraw. Porting the pipeline once, and expressing the variants as data, is why the Python package is about 4,200 lines.
+Of these, 22 files are options variants, 16 are tests and test helpers (three of them the smoke-test suites), and the two large runners (`Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`) are the same algorithm with horizon 0 or h. The plotters re-read saved files and redraw. Porting the pipeline once, and expressing the variants as data, is why the Python package is about 4,200 lines.
 
 | MATLAB files | Python module | Contents |
 | --- | --- | --- |
@@ -122,7 +126,7 @@ Of these, 22 files are options variants, 15 are tests and test helpers (three of
 | `quantdiffODEOptions`, `quantdiffInitialConditions`, `quantdiffObservationCurve`, `quantdiffObjectiveValue`, `parameterSearchODE`, `getAICc`, `get_nparams`, `quantdiffEffectiveN`, `quantdiffAICcCountAdjustment` | `core.py` | ODE solve, observation curve, the six objectives, AICc |
 | `fit_model` | `optimizer.py` | Multi-start bounded optimization with the same scaling, polish and diagnostics |
 | `AddErrorStructure`, `estimatePearsonDispersion`, `estimateLaplaceScale`, `quantdiffNegativeNoiseShare` | `noise.py` | Bootstrap and predictive noise |
-| `computeforecastperformance`, `computeWIS`, `computeQuantiles`, `quantdiffForecastScores`, `computeScoresFromQuantiles` | `scoring.py` | MAE, MSE, coverage, WIS, per-lead scores |
+| `computeforecastperformance`, `computeWIS`, `computeQuantiles`, `quantdiffForecastScores`, `computeScoresFromQuantiles`, `qdfForecastTruth`, `qdfIntervalHits` | `scoring.py` | MAE, MSE, coverage, WIS, per-lead scores |
 | `baselineForecast` | `baseline.py` | Flat and trend baselines |
 | `quantdiffPII`, `boundHitFractions`, `quantileMCSE` (a local function in the runners) | `identifiability.py` | Interval-width and bound diagnostics |
 | `Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`, `Run_Forecasting_ODEModel2`, `qdf_forecast_matname` | `runners.py` | One rolling-window engine behind `run_fit` and `run_forecasting` |

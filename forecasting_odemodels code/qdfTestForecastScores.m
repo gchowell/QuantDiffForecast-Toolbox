@@ -1,7 +1,7 @@
 function results = qdfTestForecastScores()
 %QDFTESTFORECASTSCORES  Checks of the per-horizon forecast scores (quantdiffForecastScores).
 %
-%   qdfTestForecastScores            run the nine checks and print a verdict each
+%   qdfTestForecastScores            run the ten checks and print a verdict each
 %   results = qdfTestForecastScores  also return {name, verdict, detail}
 %
 %   Run it from the toolbox code folder. No model is fitted, so it takes a few
@@ -21,7 +21,7 @@ function results = qdfTestForecastScores()
 %     6  relative WIS: 1 against itself; agrees with Python against a second
 %        forecast; the summary is the ratio of the mean scores
 %     7  a perfect forecast scores 0 with full coverage
-%     8  horizons beyond the data get NaN and are left out of the summary
+%     8  unavailable leads make coverage undefined and leave earlier losses intact
 %     9  the flat baseline can be scored, and quantdiffCompareForecasts stops with
 %        a clear message for a forecast that has not been run
 %
@@ -54,8 +54,8 @@ S = quantdiffForecastScores(draws, datalatest, nCalib, H);
 P = S.perHorizon;
 
 % 1 ---------------------------------------------------------------------------
-[~, ~, ~, ~, ~, ~, ~, MSEF, MAEF, PIF] = evalc('computeforecastperformance(data1, datalatest, draws, draws, H)');
-[~, ~, WISF] = evalc('computeWIS(data1, datalatest, draws, H)');
+[~, ~, ~, ~, ~, ~, MSEF, MAEF, PIF] = computeforecastperformance(data1, datalatest, draws, draws, H);
+[~, WISF] = computeWIS(data1, datalatest, draws, H);
 d1 = [max(abs(S.cumulative.MAE - MAEF(:, 2))), max(abs(S.cumulative.MSE - MSEF(:, 2))), ...
       max(abs(S.cumulative.coverage95 - PIF(:, 2))), max(abs(S.cumulative.WIS - WISF(:, 2)))];
 results = localAdd(results, '1 running means = existing scores', all(d1 < 1e-9), sprintf('largest differences: %s', mat2str(d1, 3)));
@@ -115,7 +115,7 @@ results = localAdd(results, '7 perfect forecast', ok7, sprintf('WIS = %s, covera
 Sshort = quantdiffForecastScores(draws, datalatest(1:nCalib + 4, :), nCalib, H);
 T8 = Sshort.perHorizon;
 ok8 = all(isfinite(T8.WIS(1:4))) && all(isnan(T8.WIS(5:6))) && all(isnan(T8.WIS_log(5:6))) && all(isnan(T8.cover95(5:6))) && ...
-    Sshort.summary.nScored == 4 && abs(Sshort.summary.WIS - mean(refWIS(1:4))) < 1e-8;
+    Sshort.summary.nScored == 4 && isnan(Sshort.summary.coverage95) && abs(Sshort.summary.WIS - mean(refWIS(1:4))) < 1e-8;
 results = localAdd(results, '8 horizons beyond the data', ok8, sprintf('scored %d of %d; mean WIS = %.8f', Sshort.summary.nScored, H, Sshort.summary.WIS));
 
 % 9 ---------------------------------------------------------------------------

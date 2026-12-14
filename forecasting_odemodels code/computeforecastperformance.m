@@ -37,10 +37,7 @@ Lt=(Lt>=0).*Lt;
 Ut=quantile(curvesforecasts2(1:tf2,:)',0.975)';
 Ut=(Ut>=0).*Ut;
 
-coverage1=find(datac>=Lt & datac<=Ut);
-
-%'prediction coverage (%)='
-PIc=100*(length(coverage1)./length(datac));
+PIc=100*mean(qdfIntervalHits(datac,Lt,Ut));
 
 PICS=[PICS;[  PIc]];
 
@@ -67,11 +64,8 @@ RMSEFS=[]; MSEFS=[]; MAEFS=[]; PIFS=[]; MISFS=[];
 
 if forecastingperiod>0
 
-    dataFperiod=tf2+1:tf2+forecastingperiod;
-    if length(datalatest)<dataFperiod(end)
-        warning("forecasting period is too long to evaluate with available data")
-        return
-    end
+    % Each running score needs every outcome from lead 1 through this lead.
+    truth = qdfForecastTruth(datalatest,tf2,forecastingperiod);
 
     for forecastingperiod1=1:1:forecastingperiod
         
@@ -85,7 +79,7 @@ if forecastingperiod>0
         
         datagroundtruth=datalatest;
         
-        dataf=datagroundtruth(dataFperiod,2);
+        dataf=truth(1:forecastingperiod1);
         
         
         %plot ground truth data
@@ -109,10 +103,8 @@ if forecastingperiod>0
         Ut=quantile(curvesforecasts2(dataFperiod,:)',0.975)';
         Ut=(Ut>=0).*Ut;
 
-        coverage1=find(dataf>=Lt & dataf<=Ut);
-        
-        PIf=100*(length(coverage1)./length(dataf));
-        
+        PIf=100*mean(qdfIntervalHits(dataf,Lt,Ut));
+
         PIFS=[PIFS;[  forecastingperiod1 PIf]];
         
         %Mean Interval Score (MIS)

@@ -16,8 +16,8 @@ function [perfC, perfF] = computeScoresFromQuantiles(Q, levels, datalatest, nCal
 %   perfC   1 x 4   [MAE MSE Coverage95 WIS] over the calibration rows
 %   perfF   horizon x 5   [h MAE MSE Coverage95 WIS]; row h averages forecast
 %           steps 1..h, the convention of computeforecastperformance and
-%           computeWIS. Empty when horizon = 0 or the observations do not
-%           cover the full horizon (the same rule as those functions).
+%           computeWIS. Empty when horizon = 0. Every score through h requires
+%           all observations 1..h. Missing outcomes give NaN from that lead on.
 %
 %   The scores follow computeforecastperformance and computeWIS exactly, except
 %   that the quantiles are supplied instead of being taken from draws:
@@ -69,17 +69,19 @@ if nObs < nCalib
         'The observed series has %d rows; %d calibration rows are needed.', nObs, nCalib);
 end
 
-% Per-row scores for every row that has an observation.
-nRows = min(nObs, nCalib + horizon);
-absErr = nan(nRows, 1);  sqErr = nan(nRows, 1);  inside = nan(nRows, 1);
+% Keep unavailable targets in their original positions.
+nRows = nCalib + horizon;
+y = [y(1:nCalib); qdfForecastTruth(datalatest,nCalib,horizon)];
+absErr = nan(nRows, 1);  sqErr = nan(nRows, 1);
 for t = 1:nRows
     m = Q(t, iMed);
     if m < 0, m = 0; end
     absErr(t) = abs(y(t) - m);
     sqErr(t)  = (y(t) - m)^2;
-    L95 = max(Q(t, iL95), 0);  U95 = max(Q(t, iU95), 0);
-    inside(t) = double(y(t) >= L95 && y(t) <= U95);
 end
+limits = Q(1:nRows,[iL95 iU95]);
+limits(limits < 0) = 0;
+inside = qdfIntervalHits(y,limits(:,1),limits(:,2));
 
 cols = [iLo iMed fliplr(iHi)];
 issued = Q(1:nRows,cols);
@@ -90,7 +92,7 @@ c = 1:nCalib;
 perfC = [mean(absErr(c)) mean(sqErr(c)) 100 * mean(inside(c)) mean(wis(c))];
 
 perfF = [];
-if horizon > 0 && nObs >= nCalib + horizon
+if horizon > 0
     perfF = zeros(horizon, 5);
     for h = 1:horizon
         f = nCalib + (1:h);

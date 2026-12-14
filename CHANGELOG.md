@@ -4,13 +4,18 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
-## Unreleased
+## v2.1.1 (2026-12-14)
 
-No change to fitted numbers, intervals or scores.
+### Rerun
+
+Regenerate single-model, comparison and ensemble score tables for forecast windows containing missing outcomes. Complete, correctly aligned windows need no rerun. This change affects scoring only. See the [coverage checks](docs/complete-coverage.md).
 
 ### Fixed
 
-- **`testPointForecastMedians.m`** stopped with `Invalid syntax for calling function 'mae'` on installations with the Deep Learning Toolbox. Its `mse` and `mae` variables were created inside an `evalc` string, so MATLAB read `mae(:,2)` as a call to the toolbox function of that name. The outputs are now assigned outside the string under other names.
+- The MATLAB forecast loader now requests only fields listed in the MAT file. Missing optional fields no longer trigger individual load warnings. The comparison and ensemble functions still reject missing required fields and mismatched input data.
+- Coverage through lead *h* now requires all outcomes through that lead. A missing outcome leaves subsequent cumulative percentages unavailable while later observed targets retain their individual scores. The MATLAB and Python scorers apply this rule to single models, ensemble members and pooled quantiles.
+- Comparisons and ensembles accept identical missing values at the same positions. The scorers reject skipped target times and preserve complete earlier leads when a series ends early. Full-horizon coverage is missing when an outcome is pending.
+- **`testPointForecastMedians.m`** stopped with `Invalid syntax for calling function 'mae'` on installations with the Deep Learning Toolbox. Its `mse` and `mae` variables were created inside an `evalc` string, so MATLAB read `mae(:,2)` as a call to the toolbox function of that name. The test now calls the scoring function directly with distinct variable names. This test and `qdfTestForecastScores` also avoid multi-output `evalc`, which failed in Octave.
 
 ### Changed
 

@@ -43,7 +43,8 @@ function R = quantdiffCompareForecasts(optionsHandles, windows, horizon, varargi
 %                   (MAE, RMSE, coverage50 and coverage95 in percent, WIS, WIS_log,
 %                   WIS_baseline, relWIS = mean WIS / mean baseline WIS, nWindows)
 %     R.summary     table, one row per model: the same means over all windows and
-%                   horizons (nTargets = number of targets averaged)
+%                   horizons (nTargets = number of targets averaged).
+%                   Summary coverage requires all requested observations.
 %     R.files       result files read (windows x models)
 %   The means use only the targets that every model has a score for, so the
 %   models are always compared on the same observations. The mean of the WIS
@@ -166,7 +167,7 @@ for w = 1:nW
             elseif ~strcmp(baseType, 'none')
                 baseDraws = baselineForecast(calib, horizon, baseType, size(F.forecast2, 2), seed);
             end
-        elseif nCalib ~= W || ~isequal(obs(1:nCmp, :), obsRef)
+        elseif nCalib ~= W || ~isequaln(obs(1:nCmp, :), obsRef)
             error('quantdiffCompareForecasts:data', ...
                 '%s was fitted to different data than %s for calibration rows %d-%d; the models must share the observed series.', ...
                 labels{k}, labels{1}, tstart, tstart + W - 1);
@@ -234,6 +235,10 @@ Sm = nan(K, 9);
 for k = 1:K
     Sm(k, :) = localMeans(reshape(AE(:, :, k), [], 1), reshape(SE(:, :, k), [], 1), reshape(C50(:, :, k), [], 1), ...
         reshape(C95(:, :, k), [], 1), reshape(WIS(:, :, k), [], 1), reshape(WISL(:, :, k), [], 1), WISB(:), common(:));
+end
+% Keep lead-specific results but do not report partial coverage for the full horizon.
+if any(~isfinite(OBS(:)))
+    Sm(:,3:4) = NaN;
 end
 R.summary = [table(labels(:), 'VariableNames', {'model'}), array2table(Sm, 'VariableNames', ...
     {'MAE', 'RMSE', 'coverage50', 'coverage95', 'WIS', 'WIS_log', 'WIS_baseline', 'relWIS', 'nTargets'})];

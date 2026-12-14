@@ -168,13 +168,13 @@ for w = 1:nW
 
     data1 = S{1}.data1(:, [1 fitIdx+1]); datalatest = S{1}.datalatest(:, [1 fitIdx+1]);   % [time, fitted variable fitIdx]
     for k = 2:K
-        if ~isequal(size(S{k}.datalatest), size(S{1}.datalatest)) || ~isequal(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
+        if ~isequal(size(S{k}.datalatest), size(S{1}.datalatest)) || ~isequaln(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
             error('run_ensemble:data', 'Model %d (%s) was fitted to different data than model 1; members must share the observed series.', k, modelNames{k});
         end
     end
     nCalib = size(data1, 1);
     [perfC_e, perfF_e] = computeScoresFromQuantiles(Qens, levelsQ, datalatest, nCalib, forecastingperiod1);
-    hasF = ~isempty(perfF_e);                         % false when the observations do not cover the full horizon
+    hasF = ~isempty(perfF_e) && size(datalatest,1) > nCalib;
     R.performanceC_ens(w, :) = perfC_e;               % [MAE MSE Coverage WIS]
     if hasF
         R.performanceF_ens(w, :) = perfF_e(end, 2:5);
@@ -246,7 +246,8 @@ for w = 1:nW
             'WIS_baseline_flat', 'WIS_baseline_trend', 'relWIS_flat', 'relWIS_trend'});
         Tfp.baseline_window = repmat(baseInfo.window,height(Tfp),1);
         rows = nCalib+(1:forecastingperiod1);
-        Tfp.WIS_at_lead = wisFromQuantiles(Qens(rows,:),datalatest(rows,2),levelsQ);
+        truth = qdfForecastTruth(datalatest,nCalib,forecastingperiod1);
+        Tfp.WIS_at_lead = wisFromQuantiles(Qens(rows,:),truth,levelsQ);
         Tfp.WIS_through_lead = perfF_e(:,5);
         writetable(Tfp, fullfile(outputDir, strcat('performance-forecasting', suffix)));
     end

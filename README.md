@@ -2,7 +2,7 @@
 
 QuantDiffForecast fits ordinary differential equation (ODE) models to one or more observed time series in MATLAB. It estimates parameters, generates short-term forecasts with prediction intervals, and evaluates forecasts against held-out observations. The quick start uses daily influenza counts from San Francisco in 1918. A second example fits reported COVID-19 cases in Spain. You can use your own model by specifying its equations and how each observed series relates to a model state.
 
-**Version 2.1.0.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 2.1.1.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
@@ -100,7 +100,7 @@ The Spain example fits reported cases using an SEIR model with an unreported inf
 
 ## Using your own data
 
-1. Place a numeric, header-free `.txt` file in the [input folder](forecasting_odemodels%20code/input/). The first column is a consecutive, unit-spaced time index. Each remaining column holds one observed series. Use the observation interval as the time unit for the ODE rates. Resolve missing or irregular observations before fitting.
+1. Place a numeric, header-free `.txt` file in the [input folder](forecasting_odemodels%20code/input/). The first column is a consecutive, unit-spaced time index. Each remaining column holds one observed series. Use the observation interval as the time unit for the ODE rates. Use complete calibration data. In held-out rows keep every time index and enter `NaN` for any pending outcome.
 2. Copy the fit or forecast options file from the quick start. Rename both the file and its first function declaration, keep the output list, and set `cadfilename1` to the input filename. The runners append `.txt` if omitted. Give the analysis a distinct `model.name` so its exports are easy to identify.
 3. Map the observed columns to model states, in the same order as the file. Set the model, bounds and observation model in [Configuration](#configuration), then pass the copied options function to the corresponding runner.
 
@@ -149,9 +149,11 @@ For cross-toolbox MAE and MSE, use the [issued-median benchmark](docs/point-benc
 
 In the single-origin score table, `WIS_at_lead` scores the target at lead *h*. `WIS_through_lead` averages target scores from lead 1 through *h* for the same model and origin. Both use the 23 issued quantiles, including the median, after negative quantiles are set to zero. The table also reports absolute and squared error and 95% interval coverage for each target alongside their running means. Coverage is expressed as a percentage in the explicitly labeled columns. The flat reference has its own `WIS_baseline_at_lead` and `WIS_baseline_through_lead` columns. With aggregated targets, each lead denotes one block.
 
+**Missing forecast observations.** Reporting coverage through lead *h* requires every outcome from 1 through *h*. If lead 2 is missing, cumulative coverage is `NaN` from lead 2 onward. An observed lead 3 still receives its own score. A recorded zero is a real observation. Keep the time row for an unreported outcome and put `NaN` in the value column. Scoring rejects skipped, repeated or out-of-order target times. [Worked example and tests](docs/complete-coverage.md)
+
 Run the median regression with `testPointForecastMedians` in the MATLAB code directory. Run the WIS regression with `testIssuedWIS` in the MATLAB code directory or `python -m pytest tests/test_issued_wis.py` in the Python directory.
 
-With `getperformance = 1` and a fully observed forecast period, `Run_Forecasting_ODEModel` writes two score tables per fitted series and origin. WIS is the weighted interval score. Lower WIS indicates a better probabilistic forecast on the same targets.
+With `getperformance = 1` and a time row for each requested forecast step, `Run_Forecasting_ODEModel` writes two score tables per fitted series and origin. WIS is the weighted interval score. Lower WIS indicates a better probabilistic forecast on the same targets.
 
 | Evaluation question | File | Interpretation of row 10 |
 | --- | --- | --- |
@@ -408,7 +410,7 @@ The first four figures show an example fit to the 1918 San Francisco influenza s
   </tr>
 </table>
 
-Every figure in this section was generated with the current code (conditional fitting, release 2.1.0) and seed 1, and the numbers in the captions come from that run. The next four figures use the shipped 1918 options and the same input series. From the code folder, run `make_readme_figures(true)` to regenerate all eleven figures of this section. It recomputes five forecasts, one fit without forecasting and one profile likelihood, saves the plotter displays and the four comparisons to `docs/images/`, and lists the files it updated. Its console summary gives the coverage and WIS values quoted in the captions. Calling `make_readme_figures` without an argument reuses the results in `output/readme_figures_cache.mat` and the runs saved in `output/`. [Figure script](forecasting_odemodels%20code/make_readme_figures.m)
+Every figure in this section was generated with conditional fitting in release 2.1.0 and seed 1, and the numbers in the captions come from that run. The next four figures use the shipped 1918 options and the same input series. From the code folder, run `make_readme_figures(true)` to regenerate all eleven figures of this section. It recomputes five forecasts, one fit without forecasting and one profile likelihood, saves the plotter displays and the four comparisons to `docs/images/`, and lists the files it updated. Its console summary gives the coverage and WIS values quoted in the captions. Calling `make_readme_figures` without an argument reuses the results in `output/readme_figures_cache.mat` and the runs saved in `output/`. [Figure script](forecasting_odemodels%20code/make_readme_figures.m)
 
 <p align="center">
   <img src="docs/images/forecast_by_calibration_length.png" alt="Ten-day SEIR forecasts from the first 14, 17 and 20 observations with 50% and 95% prediction intervals" width="100%"><br>
@@ -459,6 +461,7 @@ Every figure in this section was generated with the current code (conditional fi
 | Check bootstrap inference for an estimated initial state | From the MATLAB code directory run `qdfTestBootstrapInitial`. In Octave, run `pkg load statistics` first. The check refits the Poisson accumulator, tests all seven observation distributions across two series and estimates coverage at a known mean. |
 | Check both initial-state settings on prospective influenza forecasts in Octave | After `pkg load statistics`, run `qdfTestInfluenzaForecastOctave`. It fits 17 observations and checks the next 10 dates using Octave’s LSODE and Nelder–Mead solvers. In MATLAB, `testProspectiveForecastCSV` exercises the native runner and CSV export. |
 | Check initial conditions without fitting | `qdfTestInitialConditions()` checks state initialization and objective values against reference values. [Initial-condition checks](forecasting_odemodels%20code/qdfTestInitialConditions.m) |
+| Check coverage with missing forecast observations | Run `qdfTestCompleteCoverage` in the MATLAB code directory. [Coverage checks](docs/complete-coverage.md) |
 | Check forecast scores without fitting | `qdfTestForecastScores()` checks per-lead and cumulative scores, block totals, baseline ratios and missing targets. [Score checks](forecasting_odemodels%20code/qdfTestForecastScores.m) |
 | MATLAB cannot find a function | Run `which Run_Forecasting_ODEModel -all` and `ver` to check the active source folder and installed products. |
 | The plotter cannot find a forecast | Use the options and effective window indices, calibration length and horizon from the completed forecast. |

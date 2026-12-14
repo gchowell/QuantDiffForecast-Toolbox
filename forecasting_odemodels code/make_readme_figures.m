@@ -388,7 +388,7 @@ s.hi95 = q(:, 5);
 s.wis = wis(:, 2);                       % mean WIS over leads 1..h, h = 1..H
 
 f = (W + 1):(W + H);
-s.coverage = 100 * mean(s.obs(f) >= s.lo95(f) & s.obs(f) <= s.hi95(f));
+s.coverage = 100 * mean(qdfIntervalHits(s.obs(f),s.lo95(f),s.hi95(f)));
 end
 
 function h = forecastPanel(ax, s, col, gray, dark)

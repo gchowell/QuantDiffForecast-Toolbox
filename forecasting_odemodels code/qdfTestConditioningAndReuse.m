@@ -66,9 +66,29 @@ for k = 1:2
 end
 R = compare({free,fixed});
 assert(R.summary.WIS(1)==0 && R.summary.WIS(2)>0 && all(R.summary.nTargets==10));
+% A shared gap in the scoring observations is allowed. Different gaps are not.
+datalatest(19,2) = NaN;
+for k = 1:2
+    forecastConfig = members{k}.config; %#ok<NASGU>
+    forecast2 = repmat(data(1:27,2) + (k-1)*100,1,11); %#ok<NASGU>
+    save(files{k},'data','forecastConfig','data1','datalatest','forecast2','-mat');
+    if k == 1
+        expectError(@() compare({free,fixed}),'quantdiffCompareForecasts:data');
+    end
+end
+R = compare({free,fixed});
+assert(all(R.summary.nTargets == 9) && all(isnan(R.summary.coverage95)));
+assert(isequaln(R.byHorizon.coverage95(1:3),[100;NaN;100]));
 expectError(@() compare({same}), 'QuantDiffForecast:forecastMismatch');
 expectError(@() run_ensemble({same},{'fixed'},-1,17,10,'unused','Plot',false), ...
     'QuantDiffForecast:forecastMismatch');
+% An optional field may be absent. A valid configuration with missing
+% required ensemble fields must still produce the ensemble's own error.
+partial = qdfLoadForecastMember(files{1},members{1},'forecast1','forecast2');
+assert(isequal(fieldnames(partial),{'forecast2'}));
+assert(isequal(partial.forecast2,repmat(data(1:27,2),1,11)));
+expectError(@() run_ensemble({free},{'free'},-1,17,10,'unused','Plot',false), ...
+    'run_ensemble:vars');
 forecastConfig = members{1}.config; %#ok<NASGU>
 data(8,2) = data(8,2)+1;
 save(files{1},'data','forecastConfig','data1','datalatest','forecast2','-mat');

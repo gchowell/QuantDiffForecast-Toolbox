@@ -21,7 +21,8 @@ from .baseline import baseline_forecast, empirical_targets
 from .config import Options, load_data
 from .provenance import check_forecast_config, forecast_config
 from .runners import forecast_npz_name, forecast_table, load_forecast, run_forecasting
-from .scoring import QUANTILE_NAMES, compute_quantiles, forecast_scores, scores_from_quantiles, wis_from_quantiles
+from .scoring import (QUANTILE_NAMES, _forecast_truth, compute_quantiles, forecast_scores,
+                      scores_from_quantiles, wis_from_quantiles)
 
 LEVELS_Q = np.concatenate([[0.01, 0.025], np.round(np.arange(0.05, 0.951, 0.05), 2), [0.975, 0.99]])
 
@@ -123,7 +124,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
                 elif baseline != "none":
                     baseDraws, _ = baseline_forecast(calib, horizon, baseline,
                                                      F["forecast2"].shape[1], seed)
-            elif nCalib != W or not np.array_equal(obs[:nCmp], obsRef):
+            elif nCalib != W or not np.array_equal(obs[:nCmp], obsRef, equal_nan=True):
                 raise ValueError(f"quantdiffCompareForecasts:data - {labels[k]} was fitted to "
                                  f"different data than {labels[0]}.")
             S = forecast_scores(F["forecast2"], obs, nCalib, horizon, aggregate=aggregate,
@@ -178,6 +179,10 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     sm = [[labels[k]] + means(AE[:, :, k], SE[:, :, k], C50[:, :, k], C95[:, :, k], WIS[:, :, k],
                               WISL[:, :, k], WISB, common) for k in range(K)]
     summary = pd.DataFrame(sm, columns=["model"] + cols + ["nTargets"])
+    # Full-horizon coverage requires all observations even when some losses
+    # can be compared on a smaller set of shared targets.
+    if not np.isfinite(OBS).all():
+        summary[["coverage50", "coverage95"]] = np.nan
     R = {"perHorizon": per, "byHorizon": byH, "summary": summary, "windows": windows,
          "horizon": horizon, "aggregate": aggregate, "baseline": baseline, "files": files}
     if save:
@@ -353,13 +358,13 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
         data1 = S[0]["data1"][:, [0, fit_index + 1]]
         datalatest = S[0]["datalatest"][:, [0, fit_index + 1]]
         for k in range(1, K):
-            if not np.array_equal(S[k]["datalatest"][:, [0, fit_index + 1]], datalatest):
+            if not np.array_equal(S[k]["datalatest"][:, [0, fit_index + 1]], datalatest, equal_nan=True):
                 raise ValueError(f"run_ensemble:data - Model {k + 1} ({model_names[k]}) was fitted "
                                  "to different data than model 1.")
         nCalib = data1.shape[0]
         perfC_e, perfF_e = scores_from_quantiles(Qens, LEVELS_Q, datalatest, nCalib, forecastingperiod)
         R["performanceC_ens"][wi] = perfC_e
-        hasF = perfF_e is not None
+        hasF = perfF_e is not None and datalatest.shape[0] > nCalib
         if hasF:
             R["performanceF_ens"][wi] = perfF_e[-1, 1:5]
         for k in range(K):
@@ -413,7 +418,8 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
                                                 "relWIS_flat", "relWIS_trend"])
             ptab["baseline_window"] = info["window"]
             rows = slice(nCalib, nCalib + forecastingperiod)
-            ptab["WIS_at_lead"] = wis_from_quantiles(Qens[rows], datalatest[rows, 1], LEVELS_Q)
+            truth = _forecast_truth(datalatest, nCalib, forecastingperiod)
+            ptab["WIS_at_lead"] = wis_from_quantiles(Qens[rows], truth, LEVELS_Q)
             ptab["WIS_through_lead"] = perfF_e[:, 4]
             ptab.to_csv(os.path.join(outdir, "performance-forecasting" + sfx), index=False)
             R["performanceF_ens_byhorizon"][wi] = ptab

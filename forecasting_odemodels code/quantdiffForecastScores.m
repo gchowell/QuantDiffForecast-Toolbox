@@ -41,8 +41,9 @@ function S = quantdiffForecastScores(draws, datalatest, nCalib, horizon, varargi
 %                   With 'Aggregate' 1 the MAE, MSE, coverage95 and WIS columns are
 %                   the values of the 'performance-forecasting' files written by
 %                   the runners (computeforecastperformance and computeWIS).
-%     S.summary     struct, means over all scored horizons: nScored, MAE, MSE,
-%                   RMSE, coverage50, coverage95, WIS, WIS_log and, with a
+%     S.summary     coverage50 and coverage95 require all forecast blocks.
+%                   nScored counts scored blocks. The loss summaries are
+%                   means over scored blocks for MAE, MSE, RMSE, WIS, WIS_log and, with a
 %                   baseline, WIS_baseline and relWIS = mean(WIS)/mean(WIS_baseline)
 %
 %   Definitions (identical to computeWIS and computeforecastperformance)
@@ -50,9 +51,9 @@ function S = quantdiffForecastScores(draws, datalatest, nCalib, horizon, varargi
 %     interval        quantiles of the draws, set to zero when negative
 %     WIS             (1/(K + 1/2)) * ( 0.5*|y - median| + sum_k (alpha_k/2) * IS_k ),
 %                     alpha = [0.02 0.05 0.1:0.1:0.9], K = 11
-%   A horizon without an observation gets NaN scores and is left out of the
-%   summary; the forecast-hub convention of scoring each horizon separately and
-%   averaging the scores is S.perHorizon followed by S.summary.
+%   Missing targets give NaN at that lead and in subsequent running scores.
+%   Later observed leads retain individual scores. The full-horizon coverage
+%   is unavailable until every target is scored.
 %
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -98,7 +99,9 @@ D = localAggregate(draws(nCalib + (1:nB * k), :), k, nB);
 
 % Observations summed over the same blocks (NaN where the data end).
 nObs = size(datalatest, 1);
-y = nan(nB, 1); tFrom = nan(nB, 1); tTo = nan(nB, 1);
+truth = qdfForecastTruth(datalatest,nCalib,nB*k);
+y = sum(reshape(truth,k,nB),1)';
+tFrom = nan(nB, 1); tTo = nan(nB, 1);
 stepFrom = ((0:nB - 1) * k + 1)';
 stepTo = stepFrom + k - 1;
 for b = 1:nB
@@ -106,7 +109,6 @@ for b = 1:nB
     if rows(1) <= nObs, tFrom(b) = datalatest(rows(1), 1); end
     if rows(end) <= nObs
         tTo(b) = datalatest(rows(end), 1);
-        y(b) = sum(datalatest(rows, 2));
     end
 end
 
@@ -150,9 +152,9 @@ if hasBase
     S.perHorizon.WIS_baseline_through_lead = cumsum(wisBase)./h;
 end
 
-% Means over the scored horizons.
+% Coverage needs all blocks. Loss summaries retain their scored-target definition.
 S.summary = struct('nScored', nnz(scored), 'MAE', mean(absErr(scored)), 'MSE', mean(sqErr(scored)), ...
-    'RMSE', sqrt(mean(sqErr(scored))), 'coverage50', 100 * mean(c50(scored)), 'coverage95', 100 * mean(c95(scored)), ...
+    'RMSE', sqrt(mean(sqErr(scored))), 'coverage50', 100 * mean(c50), 'coverage95', 100 * mean(c95), ...
     'WIS', mean(wis(scored)), 'WIS_log', mean(wisLog(scored)));
 if hasBase
     both = scored & isfinite(wisBase);
@@ -185,6 +187,6 @@ function [wis, med, c50, c95] = localScore(D, y)
 [issued,~,levels] = computeQuantiles(y(:),D,0);
 wis = wisFromQuantiles(issued,y,levels);
 med = issued(:,12);
-c50 = double(y >= issued(:,7) & y <= issued(:,17));
-c95 = double(y >= issued(:,2) & y <= issued(:,22));
+c50 = qdfIntervalHits(y,issued(:,7),issued(:,17));
+c95 = qdfIntervalHits(y,issued(:,2),issued(:,22));
 end
