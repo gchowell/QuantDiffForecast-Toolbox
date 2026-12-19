@@ -80,7 +80,9 @@ function [cadfilename1, caddisease, datatype, dist1, numstartpoints, B, model, p
 %                    (factor1 estimated from the Pearson residuals of the fit)
 %
 %     method1 = 1  MLE with Poisson errors          => dist1=1 (set automatically)
+%                  The runners warn when the data are over-dispersed.
 %     method1 = 3  MLE NegBin: var = mean + α·mean  => dist1=3 (set automatically)
+%                  Default of this file.
 %     method1 = 4  MLE NegBin: var = mean + α·mean^2=> dist1=4 (set automatically)
 %     method1 = 5  MLE NegBin: var = mean + α·mean^d=> dist1=5 (set automatically)
 %
@@ -127,7 +129,13 @@ datatype = 'cases';               % Nature of the data (e.g., cases, deaths, hos
 % <============================================================================>
 % Define the method for parameter estimation and associated error structure.
 
-method1 = 1; % Parameter estimation method:
+% Default: negative binomial likelihood (3), as in options_forecast.m. Count data
+% are usually more variable than a Poisson model allows, and a Poisson fit of
+% such data gives intervals that are too narrow; the negative binomial estimates
+% the extra variability (alpha) and approaches the Poisson model as alpha -> 0.
+% With method1 = 1 the runners warn when the data are over-dispersed
+% (quantdiffCheckOverdispersion.m). The default was 1 before this change.
+method1 = 3; % Parameter estimation method:
 % 0 - Nonlinear least squares (LSQ)
 % 1 - Maximum Likelihood Estimation (MLE) Poisson
 % 3 - MLE Negative Binomial (VAR = mean + alpha * mean)
@@ -135,7 +143,7 @@ method1 = 1; % Parameter estimation method:
 % 5 - MLE Negative Binomial (VAR = mean + alpha * mean^d)
 % 6 - Sum of Absolute Deviations (SAD), Laplace distribution
 
-dist1 = 1; % Error structure type:
+dist1 = 3; % Error structure type:
 % 0 - Normal distribution (method1 = 0)
 % 1 - Poisson error structure (method1 = 0 or method1 = 1)
 % 2 - Negative Binomial (VAR = factor1 * mean, empirically estimated)

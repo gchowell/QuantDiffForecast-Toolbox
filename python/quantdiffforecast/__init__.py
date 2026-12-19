@@ -26,8 +26,8 @@ from .config import Model, Options, Params, QuantDiffForecastError, Vars
 from .core import (ObjectiveContext, aicc_count_adjustment, effective_n, get_aicc, get_nparams,
                    initial_conditions, objective_value, observation_curve, ode_tolerances, solve_ode)
 from .identifiability import bound_hit_fractions, pii, quantile_mcse
-from .noise import (add_error_structure, estimate_laplace_scale, estimate_pearson_dispersion,
-                    negative_noise_share)
+from .noise import (add_error_structure, check_overdispersion, estimate_laplace_scale,
+                    estimate_pearson_dispersion, negative_noise_share)
 from .optimizer import FitResult, fit_model
 from .plotting import (plot_fit, plot_forecast, plot_ode_model, plot_parameters, plot_profiles,
                        plot_states)
@@ -38,4 +38,4 @@ from .scoring import (compute_forecast_performance, compute_quantiles, compute_w
 from .simulate import run_practical_identifiability, run_simulate, summarize_identifiability
 from . import examples, models
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"

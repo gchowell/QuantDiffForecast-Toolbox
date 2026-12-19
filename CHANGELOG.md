@@ -4,6 +4,28 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v2.3.0 (2026-12-18)
+
+The default fit no longer assumes Poisson noise, and a Poisson fit of over-dispersed counts now says so.
+
+### Rerun
+
+- **Fits obtained with the default fitting options**, that is `Run_Fit_ODEModel` or `Run_ProfileLikelihood_ODEModel` called without an options function, `@options_fit` in MATLAB and `options_fit()` in Python. They used Poisson likelihood and now use the negative-binomial likelihood of method 3. The estimate of β changes little; the intervals widen. Analyses that pass their own options function, and every forecast, are not affected.
+- Nothing else. The new warning changes no fitted number, interval or score: a seeded Poisson run gives the same numbers as before.
+
+### Fixed
+
+- **Console output of the three runners** (`Run_Fit_ODEModel.m`, `Run_Forecasting_ODEModel.m`, `Run_Forecasting_ODEModel2.m`). Statements without a closing semicolon no longer display their values: `numparams`, `nEffWindow`, the outputs of `getAICc`, `WISC_model1` and `WISFS_model1`, `composite12`, the `line1` plot handles, and two `size(...)` calls left from debugging. The progress messages that were bare strings, shown as `ans = 'bootstrapping..'`, are printed with `fprintf` and name the window (`Bootstrapping for tstart = 1`, `Bootstrapping completed for tstart = 1`). Two messages now carry the numbers that were displayed before them: the warning for a first observation of zero names the window, and the error for a series too short for the forecasting period gives the observations available and needed. No computed value changes. `plotFit_ODEModel.m` and `plotForecast_ODEModel.m` still display some values.
+
+### Changed
+
+- **`options_fit.m` and `options_fit()` use `method1 = 3`** (negative binomial, variance μ + αμ), the method of `options_forecast.m`. They used `method1 = 1`. On the first 17 observations of the 1918 influenza series the Poisson fit leaves a Pearson dispersion of 6.0, far above the 2.04 expected at most for Poisson data, so its bootstrap intervals are too narrow. With 300 bootstrap datasets (Python package, seed 1) the estimate of β is 0.7718 (95% interval 0.753 to 0.790) under the Poisson likelihood and 0.7721 (0.744 to 0.803) under method 3. In a simulation with that variance (SEIR model, β estimated, 20 calibration days, 60 datasets, Python package) the 95% interval of β covered the true value in 60% of the datasets under the Poisson likelihood and in 93% under method 3.
+
+### Added
+
+- **Warning `QuantDiffForecast:overdispersion`** after every fit with `method1 = 1`, in `Run_Fit_ODEModel.m`, `Run_Forecasting_ODEModel.m`, `Run_Forecasting_ODEModel2.m` and the Python runners. [`quantdiffCheckOverdispersion.m`](forecasting_odemodels%20code/quantdiffCheckOverdispersion.m) (`check_overdispersion` in Python) computes the Pearson dispersion of the data around the fitted curve with `estimatePearsonDispersion.m` and warns when it exceeds the 99th percentile expected for Poisson data, `chi2inv(0.99, dof)/dof` with `dof` the usable points minus the estimated curve quantities (1.93 for 18, 1.52 for 50). The quantile comes from `gammaincinv`, so no toolbox is needed. On simulated Poisson data the warning appears in 1.1% to 1.3% of fits, also at low counts; with 17 observations it detects a variance of six times the mean in 99% of fits, three times in about 80% and twice in about 40%, so its absence does not show that a Poisson model is adequate. The message gives the dispersion, the number of points, the threshold and the square root of the dispersion, the factor by which the intervals are too narrow when the variance is that multiple of the mean. A large dispersion can also come from a curve that does not follow the data.
+- **Checks:** `qdfTestOverdispersionCheck.m`, a plain function for MATLAB and GNU Octave, and `python/tests/test_overdispersion_check.py` with the same numbers. Both include a Poisson fit of the 1918 series (β = 0.7718, dispersion 6.01), which the Octave check obtains with `ode45` and `fminsearch` and the Python check with the package runner.
+
 ## v2.2.0 (2026-12-14)
 
 This release closes the four remaining differences from GrowthPredict (v1.2.1) that sat in this toolbox: the solver tolerances of the Python package, the search-scale default, the guards of the observation noise and the evaluation of the method 5 likelihood.

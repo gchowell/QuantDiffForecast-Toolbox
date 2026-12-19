@@ -20,7 +20,7 @@ To work on the code, or to run the tests and demos, install from a clone instead
 git clone https://github.com/gchowell/QuantDiffForecast-Toolbox.git
 cd QuantDiffForecast-Toolbox/python
 pip install -e ".[test]"
-python -m pytest -q         # 113 checks
+python -m pytest -q         # 127 checks
 ```
 
 ## Scoring incomplete forecasts
@@ -102,7 +102,7 @@ opts = q.Options(
 
 With `fixI0=0`, each bootstrap dataset draws a new first observation from the fitted distribution for each series. With `fixI0=1`, each series keeps its observed initial value. To estimate initial states while conditioning bootstrap intervals on the recorded first observations, set `opts.params.conditionBootstrapOnFirst = True`. In every refit, `vars.window.firstObs` contains that replicate’s first row. Run `python -m pytest tests/test_bootstrap_initial.py` from the Python directory to reproduce the Poisson and repeated-dataset checks.
 
-Estimation methods and noise models are unchanged: `method1` 0 (least squares, with `dist1` 0, 1 or 2), 1 (Poisson), 3, 4, 5 (negative binomial with variance μ+αμ, μ+αμ², μ+αμ^d) and 6 (sum of absolute deviations, Laplace noise). Window-specific initial conditions use `vars.initialFcn = lambda p, x0, v: [...]`, where `v.window.priorCum[0]` is the count observed before the window.
+Estimation methods and noise models are unchanged: `method1` 0 (least squares, with `dist1` 0, 1 or 2), 1 (Poisson), 3, 4, 5 (negative binomial with variance μ+αμ, μ+αμ², μ+αμ^d) and 6 (sum of absolute deviations, Laplace noise). `options_fit()` uses method 3, as `options_forecast()` does. After a fit with method 1 the runners call `check_overdispersion`, which warns (`QuantDiffForecast:overdispersion`) when the Pearson dispersion of the data around the fitted curve is above the 99th percentile expected for Poisson data: the Poisson intervals are then too narrow. Window-specific initial conditions use `vars.initialFcn = lambda p, x0, v: [...]`, where `v.window.priorCum[0]` is the count observed before the window.
 
 ---
 
@@ -110,14 +110,14 @@ Estimation methods and noise models are unchanged: `method1` 0 (least squares, w
 
 ## 1. Follow one analysis through the toolbox
 
-The MATLAB code folder contains about 20,000 lines in 115 files. Every forecast follows the same steps.
+The MATLAB code folder contains about 20,000 lines in 117 files. Every forecast follows the same steps.
 
 ```
 options  ->  fit one window  ->  bootstrap refits  ->  predictive draws  ->  scores  ->  tables and figures
              (fit_model)        (AddErrorStructure)                       (computeWIS ...)
 ```
 
-Of these, 22 files are options variants, 16 are tests and test helpers (three of them the smoke-test suites), and the two large runners (`Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`) are the same algorithm with horizon 0 or h. The plotters re-read saved files and redraw. Porting the pipeline once, and expressing the variants as data, is why the Python package is about 4,200 lines.
+Of these, 22 files are options variants, 17 are tests and test helpers (three of them the smoke-test suites), and the two large runners (`Run_Fit_ODEModel`, `Run_Forecasting_ODEModel`) are the same algorithm with horizon 0 or h. The plotters re-read saved files and redraw. Porting the pipeline once, and expressing the variants as data, is why the Python package is about 4,200 lines.
 
 | MATLAB files | Python module | Contents |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ Of these, 22 files are options variants, 16 are tests and test helpers (three of
 | `options_*.m`, `quantdiffCheck*.m` | `config.py`, `examples/` | `Options`, `Model`, `Params`, `Vars`; validation; the bundled option sets |
 | `quantdiffODEOptions`, `quantdiffInitialConditions`, `quantdiffObservationCurve`, `quantdiffObjectiveValue`, `parameterSearchODE`, `getAICc`, `get_nparams`, `quantdiffEffectiveN`, `quantdiffAICcCountAdjustment` | `core.py` | ODE solve, observation curve, the six objectives, AICc |
 | `fit_model` | `optimizer.py` | Multi-start bounded optimization with the same scaling, polish and diagnostics |
-| `AddErrorStructure`, `estimatePearsonDispersion`, `estimateLaplaceScale`, `quantdiffNegativeNoiseShare` | `noise.py` | Bootstrap and predictive noise |
+| `AddErrorStructure`, `estimatePearsonDispersion`, `quantdiffCheckOverdispersion`, `estimateLaplaceScale`, `quantdiffNegativeNoiseShare` | `noise.py` | Bootstrap and predictive noise |
 | `computeforecastperformance`, `computeWIS`, `computeQuantiles`, `quantdiffForecastScores`, `computeScoresFromQuantiles`, `qdfForecastTruth`, `qdfIntervalHits` | `scoring.py` | MAE, MSE, coverage, WIS, per-lead scores |
 | `baselineForecast` | `baseline.py` | Flat and trend baselines |
 | `quantdiffPII`, `boundHitFractions`, `quantileMCSE` (a local function in the runners) | `identifiability.py` | Interval-width and bound diagnostics |

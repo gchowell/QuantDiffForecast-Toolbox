@@ -43,8 +43,8 @@ from .config import (Options, QuantDiffForecastError, check_initial_states, chec
                      load_data, make_window, validate_options)
 from .core import aicc_count_adjustment, effective_n, get_aicc, get_nparams
 from .identifiability import bound_hit_fractions, pii, quantile_mcse
-from .noise import (estimate_laplace_scale, estimate_pearson_dispersion, negative_noise_share,
-                    observation_draws)
+from .noise import (check_overdispersion, estimate_laplace_scale, estimate_pearson_dispersion,
+                    negative_noise_share, observation_draws)
 from .optimizer import fit_model
 from .provenance import forecast_config
 from .scoring import (QUANTILE_NAMES, compute_forecast_performance, compute_quantiles,
@@ -313,6 +313,11 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             factor1 = float(np.sqrt(var1))
         elif method1 == 1:
             factor1 = 1.0
+            # A Poisson fit assumes VAR = mean: warn when the data around the
+            # fitted curve are more variable (the Poisson bootstrap intervals
+            # are then too narrow). For method 1 kpar counts the curve
+            # quantities only. No result is changed.
+            check_overdispersion(ydata, fitcurve_hat, kpar, nfit, params.fixI0, window=i)
         elif method1 in (3, 4):
             factor1 = P_hat[params.num + nfit]
         elif method1 == 5:

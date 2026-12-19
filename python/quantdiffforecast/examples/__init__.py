@@ -35,7 +35,10 @@ def _flu(method1, dist1, B, LB, UB, initial, composite=R0s, forecast=True, name=
 
 # --- default options -------------------------------------------------------
 def options_fit():
-    return _flu(1, 1, 300, [0.01, 0.01, 0.01, 20], [10, 2, 2, 1e6],
+    # Negative binomial likelihood (method 3), as in options_forecast: count data
+    # are usually more variable than a Poisson model allows, and a Poisson fit of
+    # such data gives intervals that are too narrow. The default was method 1.
+    return _flu(3, 3, 300, [0.01, 0.01, 0.01, 20], [10, 2, 2, 1e6],
                 [0.6, 1 / 1.9, 1 / 4.1, 550000], forecast=False, name="options_fit")
 
 

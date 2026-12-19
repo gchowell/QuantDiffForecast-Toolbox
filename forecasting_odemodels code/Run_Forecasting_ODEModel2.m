@@ -219,8 +219,6 @@ numparams=get_nparams(method1,dist1,sum(params.fixed==0),length(vars.fit_index).
 % (see quantdiffEffectiveN).
 [nEffWindow, nEffInfo]=quantdiffEffectiveN(windowsize1*length(vars.fit_index),length(vars.fit_index),params.fixI0);
 
-numparams
-nEffWindow
 
 % AICc's small-sample correction divides by n - numparams - 1, so the window
 % needs at least numparams + 2 informative data points (numparams <= n - 2).
@@ -384,16 +382,15 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     % first data point cannot be zero
     if datac(1,1)==0
-        i
-        warning('first data point in the time series is zero')
+        warning('Window %d: first data point in the time series is zero', i);
 
     end
 
     if getperformance && length(data_all(:,1))<windowsize1+forecastingperiod
 
-        [length(data_all(:,1)) windowsize1+forecastingperiod]
-
-        error('Length of time series data is too short to evaluate the forecasting period indicated in <forecastingperiod>.')
+        error(['Length of time series data is too short to evaluate the forecasting period indicated in <forecastingperiod>: ' ...
+            '%d observations from the start of the window, %d needed (calibration period plus forecasting period).'], ...
+            length(data_all(:,1)), windowsize1+forecastingperiod);
 
     end
 
@@ -435,7 +432,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     fvalAdjustAICc=quantdiffAICcCountAdjustment(method1,ydata,length(vars.fit_index),params.fixI0, ...
         P_model1d(params.num+length(vars.fit_index)+1),P_model1d(params.num+length(vars.fit_index)+2));
 
-    [AICc,part1,part2,numparams]=getAICc(method1,dist1,sum(params.fixed==0),length(vars.fit_index).*(params.fixI0==0),fval,nEff,fvalAdjustAICc)
+    [AICc,part1,part2,numparams]=getAICc(method1,dist1,sum(params.fixed==0),length(vars.fit_index).*(params.fixI0==0),fval,nEff,fvalAdjustAICc);
 
     AICcs=[AICcs;[i AICc part1 part2 numparams]];
 
@@ -473,9 +470,6 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     elseif method1==0 & dist1==0 % normal distribution of the error structure
 
-        size(fitcurve_model1d)
-        size(ydata)
-
         % Residual variance: SSE over the informative points minus the estimated
         % quantities of the CURVE. nEff leaves out the fixed first points; numparams
         % also counts the Gaussian variance itself, hence the -1. (For one fitted
@@ -486,6 +480,13 @@ for i=tstart1:1:tend1  %rolling window analysis
     elseif method1==1
         dist1=1;
         factor1=1;
+
+        % A Poisson fit assumes VAR = mean. Warn when the data around the fitted
+        % curve are more variable than that: the Poisson bootstrap intervals are
+        % then too narrow (quantdiffCheckOverdispersion). No result is changed.
+        % For method 1 numparams counts the curve quantities only.
+        quantdiffCheckOverdispersion(ydata, fitcurve_model1d, numparams, ...
+            length(vars.fit_index), params.fixI0, i);
 
     elseif method1==3
 
@@ -562,7 +563,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     % <======= Derive parameter uncertainty of the best fitting models and save results ================================>
     % <===========================================================================================>
 
-    'bootstrapping..'
+    fprintf('Bootstrapping for tstart = %d\n', i);
 
     fit_model1=[];
     forecast_model1=[];
@@ -641,7 +642,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     % Disabled for parallel execution - save only essential data at end
     % save(strcat('./output/bootstraps-ODEModel-',cadfilename1,'-model_name-',model.name,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'Phatss_model1','fvals_model1','-mat')
 
-    'bootstrapping completed'
+    fprintf('Bootstrapping completed for tstart = %d\n', i);
 
 
     % <==================================================================================================>
@@ -781,34 +782,34 @@ for i=tstart1:1:tend1  %rolling window analysis
 
             % plot 95% PI
 
-            line1=plot(timevect2,median1,'r-')
+            line1=plot(timevect2,median1,'r-');
             set(line1,'LineWidth',2)
 
             hold on
-            line1=plot(timevect2,LB1,'r--')
+            line1=plot(timevect2,LB1,'r--');
             set(line1,'LineWidth',2)
 
-            line1=plot(timevect2,UB1,'r--')
+            line1=plot(timevect2,UB1,'r--');
             set(line1,'LineWidth',2)
 
             % plot model fit
 
             color1=gray(8);
-            line1=plot(timevect1,fit1,'color',color1(6,:))
+            line1=plot(timevect1,fit1,'color',color1(6,:));
             set(line1,'LineWidth',1)
 
-            line1=plot(timevect2,median1,'r-')
+            line1=plot(timevect2,median1,'r-');
             set(line1,'LineWidth',2)
 
             % plot the data
 
-            line1=plot(timevect_all,data_all(:,j),'bo')
+            line1=plot(timevect_all,data_all(:,j),'bo');
             set(line1,'LineWidth',2)
 
             line2=[timevect1(end) 0;timevect1(end) max(quantile(forecast2',0.975))*1.5];
 
             if forecastingperiod>0
-                line1=plot(line2(:,1),line2(:,2),'k--')
+                line1=plot(line2(:,1),line2(:,2),'k--');
                 set(line1,'LineWidth',2)
             end
 
@@ -844,7 +845,7 @@ for i=tstart1:1:tend1  %rolling window analysis
                 tiledlayout(2,2,'Padding', 'compact', 'TileSpacing', 'compact')
                 nexttile(1)
 
-                line1=plot(MAEFS_model1(:,1),MAEFS_model1(:,2),'k-o')
+                line1=plot(MAEFS_model1(:,1),MAEFS_model1(:,2),'k-o');
                 set(line1,'LineWidth',4)
                 hold on
                 if vars.fit_diff(j)
@@ -860,7 +861,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
                 nexttile(2)
 
-                line1=plot(MSEFS_model1(:,1),MSEFS_model1(:,2),'k-o')
+                line1=plot(MSEFS_model1(:,1),MSEFS_model1(:,2),'k-o');
                 set(line1,'LineWidth',4)
                 hold on
 
@@ -871,7 +872,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
                 nexttile(3)
 
-                line1=plot(PIFS_model1(:,1),PIFS_model1(:,2),'k-o')
+                line1=plot(PIFS_model1(:,1),PIFS_model1(:,2),'k-o');
                 set(line1,'LineWidth',4)
                 hold on
 
@@ -882,7 +883,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
                 nexttile(4)
 
-                line1=plot(WISFS_model1(:,1),WISFS_model1(:,2),'k-o')
+                line1=plot(WISFS_model1(:,1),WISFS_model1(:,2),'k-o');
                 set(line1,'LineWidth',4)
                 hold on
                 xlabel('Forecasting horizon')
@@ -1013,9 +1014,9 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     if isempty(params.composite)==0
         compositetemp=params.composite(Phatss_model1);
-        composite12=[composite12;[params.composite(P_model1d(:)') quantile(compositetemp,0.025) quantile(compositetemp,0.975)]]
+        composite12=[composite12;[params.composite(P_model1d(:)') quantile(compositetemp,0.025) quantile(compositetemp,0.975)]];
     else
-        composite12=[composite12;[NaN NaN NaN]]
+        composite12=[composite12;[NaN NaN NaN]];
     end
 
     % <========================================================================================>

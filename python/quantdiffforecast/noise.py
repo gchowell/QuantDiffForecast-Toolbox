@@ -9,8 +9,10 @@ MATLAB's ``nbinrnd(r, p)`` (failures before the r-th success).
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
+from scipy.special import gammaincinv
 
 from .config import QuantDiffForecastError
 
@@ -105,6 +107,57 @@ def estimate_pearson_dispersion(ydata, fitcurve, numModelParams, nSeries=1, fixI
     info = {"nUsed": int(use.sum()), "dof": dof, "minMean": minMean,
             "excludedSmallMean": int((small & ~fixed).sum()), "excludedFixed": int(fixed.sum())}
     return phi, info
+
+
+def check_overdispersion(ydata, fitcurve, numCurveParams, nSeries=1, fixI0=0, window=None,
+                         level=0.99, warn=True):
+    """quantdiffCheckOverdispersion.m: is a Poisson fit credible for these counts?
+
+    A Poisson likelihood (method1 = 1) assumes VAR = mean. When the data are
+    more variable, the curve estimates are still valid, but the bootstrap
+    datasets are drawn with Poisson noise, so every interval is too narrow by
+    about sqrt(phi) for VAR = phi*mean. phi is the Pearson dispersion of the
+    data around the fitted curve (:func:`estimate_pearson_dispersion`); under
+    the Poisson model phi*dof is approximately chi-square with dof degrees of
+    freedom, so the fit is flagged when phi > chi2.ppf(level, dof)/dof.
+
+    numCurveParams counts the estimated quantities of the curve (free model
+    parameters and free initial values). Returns (flagged, phi, info); info is
+    the dict of estimate_pearson_dispersion plus threshold, level and
+    widthFactor = sqrt(phi). With warn=True a flagged fit issues one
+    ``QuantDiffForecast:overdispersion`` warning. No result is changed.
+
+    A large phi can also come from a curve that does not follow the data (lack
+    of fit); either way the Poisson intervals are too narrow. sqrt(phi) is a
+    guide to how much, not a correction: phi is estimated from few points.
+
+    On Poisson data the warning appears in about 1% of the fits. With 17
+    observations it detects VAR = 6*mean in 99% of the fits but VAR = 2*mean
+    in only about 40%, so no warning is not evidence that a Poisson model is
+    adequate: compare with a negative binomial fit when in doubt.
+    """
+    if not (np.isscalar(level) and 0 < level < 1):
+        raise QuantDiffForecastError("QuantDiffForecast:overdispersionLevel - the level of the "
+                                     "over-dispersion check must be a number between 0 and 1.")
+    phi, info = estimate_pearson_dispersion(ydata, fitcurve, numCurveParams, nSeries, fixI0)
+    threshold = np.nan
+    if info["dof"] >= 1:
+        # chi2.ppf(level, dof) = 2*gammaincinv(dof/2, level)
+        threshold = float(2.0 * gammaincinv(info["dof"] / 2.0, level) / info["dof"])
+    flagged = bool(np.isfinite(phi) and np.isfinite(threshold) and phi > threshold)
+    info = dict(info, threshold=threshold, level=float(level),
+                widthFactor=float(math.sqrt(phi)) if np.isfinite(phi) and phi > 0 else np.nan)
+    if flagged and warn:
+        where = "" if window is None else f"Window {window:g}: "
+        warnings.warn(
+            f"QuantDiffForecast:overdispersion - {where}the counts are about {phi:.1f} "
+            f"times more variable than a Poisson model allows (Pearson dispersion {phi:.2f} from "
+            f"{info['nUsed']} points; above {threshold:.2f} is unlikely for Poisson data). The "
+            "estimates are not affected, but the Poisson bootstrap intervals and prediction "
+            f"intervals are too narrow, by a factor of about {info['widthFactor']:.1f} if the "
+            f"variance is {phi:.1f} times the mean. Refit with a negative binomial likelihood "
+            "(method1 = 3, 4 or 5).", stacklevel=2)
+    return flagged, phi, info
 
 
 def estimate_laplace_scale(ydata, fitcurve, numModelParams, nSeries=1, fixI0=0):
