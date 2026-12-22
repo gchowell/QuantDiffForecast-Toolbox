@@ -87,6 +87,7 @@ def run_practical_identifiability(opts: Options, windowsize1=None, factor1=None,
     paired across window lengths, as in MATLAB. Returns the list of per-
     replicate result dicts (also saved as results_W<W>_rep<r>.npz/.json).
     """
+    validate_options(opts, "Run_PracticalIdentifiability_ODEModel")
     W = windowsize1 or opts.windowsize1
     ids = list(replicate_ids) if replicate_ids is not None else list(range(1, replicates + 1))
     input_dir = opts.input_dir or default_input_dir()

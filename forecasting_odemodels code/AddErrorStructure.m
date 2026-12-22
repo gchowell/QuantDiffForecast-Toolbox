@@ -23,9 +23,8 @@ function curves=AddErrorStructure(yi,M,dist1,factor1,d)
 %     * non-finite draws stop with an error instead of entering the bootstrap
 %       data (fit_model.m rejected them one step later);
 %     * an unsupported dist1 is an error (it returned zeros after the first row).
-%   The random numbers drawn in every other case are the same as before, so a
-%   seeded run reproduces earlier results. An exactly zero mean is replaced by
-%   0.001 for the negative binomial cases, as before.
+%   A zero count mean gives a deterministic zero without calling the
+%   random number generator or computing a negative binomial size.
 
 yi = yi(:);
 
@@ -52,93 +51,22 @@ for realization = 1:M
                 yirData(t,1)=lambda;
             end
 
-        case 1
-
-            %Poisson dist
+        case {1,2,3,4,5}
             for t=2:length(yi)
-                lambda=abs(yi(t)-yi(t-1));
-                yirData(t,1)=poissrnd(lambda,1,1);
-            end
-
-        case 2
-
-            % Negative binomial dist with VAR=factor*mean1;
-
-            eps=0.001;
-            for t=2:length(yi)
-                lambda=abs(yi(t)-yi(t-1));
-                mean1=lambda;
-                if mean1==0
-                    mean1=eps;
+                mu = abs(increments(t-1));
+                if mu == 0, continue; end   % yirData is initialized to zero
+                switch dist1
+                    case 1
+                        yirData(t) = poissrnd(mu,1,1);
+                    case 2
+                        yirData(t) = localNegBin(mu,mu*factor1);
+                    case 3
+                        yirData(t) = localNegBin(mu,mu+mu*factor1);
+                    case 4
+                        yirData(t) = localNegBin(mu,mu+factor1*mu^2);
+                    case 5
+                        yirData(t) = localNegBin(mu,mu+factor1*mu^d);
                 end
-
-                yirData(t,1)=localNegBin(mean1,mean1*factor1);
-
-            end
-
-            % Quasi Poisson distribution
-
-            %             eps=0.001;
-            %             for t=2:length(yi)
-            %                 lambda=abs(yi(t)-yi(t-1)); % Mean of the Poisson distribution
-            %                 phi = factor1;    % Dispersion parameter (> 1 for overdispersion)
-            %
-            %                 if lambda==0
-            %                     lambda=eps;
-            %                 end
-            %
-            %                 % Step 1: Generate Gamma distributed random effects
-            %                 % The shape parameter of the Gamma distribution is 1/phi
-            %                 % The scale parameter is lambda*phi
-            %                 gamma_shape = 1 / phi;
-            %                 gamma_scale = lambda * phi;
-            %
-            %                 gamma_samples = gamrnd(gamma_shape, gamma_scale, 1, 1);
-            %
-            %                 % Step 2: Generate Poisson samples with the adjusted mean
-            %                 yirData(t,1) = poissrnd(gamma_samples);
-            %
-            %             end
-
-
-        case 3
-            % Negative binomial dist with parameter VAR= MEAN + alpha*MEAN
-            eps1=0.001;
-            for t=2:length(yi)
-                lambda=abs(yi(t)-yi(t-1));
-                mean1=lambda;
-                if mean1==0     % guard against zero mean: mean1=0 gives var1=0,
-                    mean1=eps1; % then p1=0/0=NaN and nbinrnd(NaN,NaN)=NaN
-                end             % would enter the replicate data.
-                yirData(t,1)=localNegBin(mean1,mean1+mean1*factor1);
-            end
-
-        case 4
-            % Negative binomial dist with parameter VAR= MEAN +
-            % alpha*MEAN^2
-
-            eps1=0.001;
-            for t=2:length(yi)
-                lambda=abs(yi(t)-yi(t-1));
-                mean1=lambda;
-                if mean1==0     % guard against zero mean: mean1=0 gives var1=0,
-                    mean1=eps1; % then p1=0/0=NaN and nbinrnd(NaN,NaN)=NaN
-                end             % would enter the replicate data.
-                yirData(t,1)=localNegBin(mean1,mean1+factor1*mean1^2);
-            end
-
-        case 5
-            % Negative binomial dist with parameter VAR= MEAN +
-            % alpha*MEAN^d
-
-            eps1=0.001;
-            for t=2:length(yi)
-                lambda=abs(yi(t)-yi(t-1));
-                mean1=lambda;
-                if mean1==0     % guard against zero mean: mean1=0 gives var1=0,
-                    mean1=eps1; % then p1=0/0=NaN and nbinrnd(NaN,NaN)=NaN
-                end             % would enter the replicate data.
-                yirData(t,1)=localNegBin(mean1,mean1+factor1*mean1^d);
             end
 
         case 6 % Laplace distribution

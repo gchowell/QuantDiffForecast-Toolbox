@@ -32,13 +32,13 @@ def add_error_structure(yi, M, dist1, factor1, d, rng):
         return curves
     inc = np.diff(yi)[:, None] * np.ones((1, M))
     lam = np.abs(inc)
-    eps1 = 0.001
     if dist1 == 0:
         draws = rng.normal(inc, factor1)
     elif dist1 == 1:
         draws = rng.poisson(lam)
     elif dist1 in (2, 3, 4, 5):
-        mean1 = np.where(lam == 0, eps1, lam)
+        # Zero means are point masses, including in the overdispersed models.
+        mean1 = lam
         if dist1 == 2:
             var1 = mean1 * factor1
         elif dist1 == 3:
@@ -46,7 +46,8 @@ def add_error_structure(yi, M, dist1, factor1, d, rng):
         elif dist1 == 4:
             var1 = mean1 + factor1 * mean1 ** 2
         else:
-            var1 = mean1 + factor1 * mean1 ** d
+            powers = np.power(mean1, d, out=np.zeros_like(mean1), where=mean1 > 0)
+            var1 = mean1 + factor1 * powers
         # Without over-dispersion (VAR <= mean, up to rounding) the negative binomial
         # has an infinite or negative size: draw its limit, the Poisson, there (v2.2.0,
         # as in AddErrorStructure.m). Every other element is drawn as before.
@@ -56,8 +57,9 @@ def add_error_structure(yi, M, dist1, factor1, d, rng):
             r1 = mean1 * p1 / (1 - p1)
             draws = rng.negative_binomial(r1, p1).astype(float)
         else:
-            draws = np.empty(lam.shape)
-            draws[~over] = rng.poisson(mean1[~over])
+            draws = np.zeros_like(lam)
+            poisson = ~over & (mean1 != 0)
+            draws[poisson] = rng.poisson(mean1[poisson])
             if np.any(over):
                 p1 = mean1[over] / var1[over]
                 r1 = mean1[over] * p1 / (1 - p1)

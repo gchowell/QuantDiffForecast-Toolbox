@@ -40,7 +40,7 @@ import pandas as pd
 
 from .baseline import baseline_forecast
 from .config import (Options, QuantDiffForecastError, check_initial_states, check_negative_data,
-                     load_data, make_window, validate_options)
+                     load_data, make_window, series_metadata, series_tag, validate_options)
 from .core import aicc_count_adjustment, effective_n, get_aicc, get_nparams
 from .identifiability import bound_hit_fractions, pii, quantile_mcse
 from .noise import (check_overdispersion, estimate_laplace_scale, estimate_pearson_dispersion,
@@ -70,12 +70,20 @@ def _num(x):
 
 
 def forecast_npz_name(cadfilename1, modelname, fit_index0, fixI0, method1, dist1, tstart, tend,
-                      windowsize, horizon):
+                      windowsize, horizon, *, series_key=None):
     """qdf_forecast_matname, with fit_index given 0-based (written 1-based)."""
     cad = cadfilename1 if cadfilename1.lower().endswith(".txt") else cadfilename1 + ".txt"
-    return (f"Forecast-ODEModel-{cad}-model_name-{modelname}-fit_index-{int(fit_index0) + 1}"
+    key = series_key or f"fit_index-{int(fit_index0) + 1}"
+    return (f"Forecast-ODEModel-{cad}-model_name-{modelname}-{key}"
             f"-fixI0-{_num(fixI0)}-method-{_num(method1)}-dist-{_num(dist1)}-tstart-{_num(tstart)}"
             f"-tend-{_num(tend)}-calibrationperiod-{_num(windowsize)}-forecastingperiod-{_num(horizon)}.npz")
+
+
+def forecast_member_name(o: Options, position, tstart, tend, windowsize, horizon):
+    """The writer and both readers must resolve the same series and file."""
+    return forecast_npz_name(o.cadfilename1, o.model.name, o.vars.fit_index[position],
+                             o.params.fixI0, o.method1, o.effective_dist1(), tstart, tend,
+                             windowsize, horizon, series_key=series_tag(o.vars, position))
 
 
 def _safe_label(s):
@@ -412,7 +420,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             med1 = np.maximum(np.median(forecast2, axis=1), 0)
             perf = compute_forecast_performance(d1, dl, med1[:, None], forecast2, forecastingperiod)
             WISC, WISFS = compute_wis(d1, dl, forecast2, forecastingperiod)
-            sfx = (f"model_name-{model.name}-fit_index-{vars.fit_index[j] + 1}-fixI0-{params.fixI0}"
+            sfx = (f"model_name-{model.name}-{series_tag(vars, j)}-fixI0-{params.fixI0}"
                    f"-method-{method1}-dist-{dist1}-tstart-{i}-tend-{tend1}-calibrationperiod-"
                    f"{windowsize1}-horizon-{forecastingperiod}-{caddisease}-{datatype}.csv")
             perfF_tab, scoresH = None, None
@@ -447,9 +455,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                 ftab.to_csv(os.path.join(outdir, "Forecast-" + sfx), index=False)
                 qtab.to_csv(os.path.join(outdir, "quantile-" + sfx), index=False)
                 np.savez_compressed(
-                    os.path.join(outdir, forecast_npz_name(cad, model.name, vars.fit_index[j],
-                                                           params.fixI0, method1, dist1, i, tend1,
-                                                           windowsize1, forecastingperiod)),
+                    os.path.join(outdir, forecast_member_name(opts, j, i, tend1, windowsize1,
+                                                              forecastingperiod)),
                     forecast1=forecast1, forecast2=forecast2, fit1=fit1, data1=data1,
                     datalatest=datalatest, timevect1=timevect1, timevect2=timevect2,
                     timevect_all=timevect_all, data_all=data_all,
@@ -462,7 +469,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                     WISFSS=WISFS[-1:, 1] if WISFS.size else np.zeros(0),
                     P_model1d=P_hat, Phatss_model1=Phatss,
                     meta=json.dumps({"forecast_config": saved_config, "model": model.name, "options": opts.name, "method1": method1,
-                                     "dist1": dist1, "fit_index0": int(vars.fit_index[j]),
+                                     "dist1": dist1, **series_metadata(vars, j),
                                      "conditionBootstrapOnFirst": bool(condition_first),
                                      "caddisease": caddisease, "datatype": datatype}))
             series.append(SeriesResult(

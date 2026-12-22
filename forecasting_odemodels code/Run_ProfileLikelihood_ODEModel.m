@@ -233,9 +233,7 @@ end
 if numel(params.LB) ~= params.num || numel(params.UB) ~= params.num || numel(params.initial) ~= params.num || numel(params.fixed) ~= params.num
     error('ProfileLikelihood:paramsLength', 'params.LB, UB, initial and fixed must all have %d entries.', params.num);
 end
-if numel(vars.fit_index) ~= numel(vars.fit_diff)
-    error('ProfileLikelihood:fitIndex', 'vars.fit_index and vars.fit_diff must have the same length.');
-end
+vars = qdfValidateSeries(vars);
 for j = 1:params.num
     if params.initial(j) < params.LB(j) || params.initial(j) > params.UB(j)
         error('values in <params.initial> should lie within [params.LB, params.UB]');

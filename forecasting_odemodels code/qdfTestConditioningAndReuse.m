@@ -89,13 +89,32 @@ assert(isequal(fieldnames(partial),{'forecast2'}));
 assert(isequal(partial.forecast2,repmat(data(1:27,2),1,11)));
 expectError(@() run_ensemble({free},{'free'},-1,17,10,'unused','Plot',false), ...
     'run_ensemble:vars');
+forecastConfig = members{1}.config;
+forecastConfig.version = 1; %#ok<NASGU> % configuration before the likelihood fixes
+save(files{1},'data','forecastConfig','data1','datalatest','forecast2','-mat');
+expectError(@() compare({free}), 'QuantDiffForecast:unverifiedForecast');
 forecastConfig = members{1}.config; %#ok<NASGU>
 data(8,2) = data(8,2)+1;
 save(files{1},'data','forecastConfig','data1','datalatest','forecast2','-mat');
 expectError(@() compare({free}), 'QuantDiffForecast:forecastMismatch');
 save(files{1},'data1','datalatest','forecast2','-mat');
 expectError(@() compare({free}), 'QuantDiffForecast:unverifiedForecast');
-disp('Passed likelihood, configuration collision, verified scoring, data revision and legacy-file checks.');
+% A flat counter fits zero increments exactly. A positive increment at
+% zero mean is rejected by the optimizer and by strict final evaluation.
+model.fc = @(t,x,z,extra) zeros(size(x));
+timevect = (0:2)';
+ydata = [seed(5);0;0];
+method1 = 3;
+[val,curve] = parameterSearchODE(seed);
+assert(val == 0 && isequal(curve,ydata));
+ydata(3) = 1;
+assert(parameterSearchODE(seed) == Inf);
+expectError(@() strictScore(seed),'QuantDiffForecast:InvalidObjective');
+disp('Passed likelihood, zero-mean fits, saved configuration, scoring and legacy-file checks.');
+end
+
+function strictScore(seed)
+[~,curve] = parameterSearchODE(seed); %#ok<ASGLU>
 end
 
 function s = fitScore(x,seed)

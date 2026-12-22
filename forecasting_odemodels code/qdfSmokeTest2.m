@@ -164,8 +164,8 @@ for t = tests(:)'
                 rng(1, 'twister');
                 [~, A] = evalc('Run_Fit_ODEModel(@options_test_u8, 1, 1, 17)');
                 pen = qdfPenalty(2, 32);                          % 2 x 17 points, the first of each series fixed
-                n5 = numel(dir(fullfile('output', '*SEIRu8*-fit_index-5-*')));
-                n3 = numel(dir(fullfile('output', '*SEIRu8*-fit_index-3-*')));
+                n5 = numel(dir(fullfile('output', '*SEIRu8-series-1-fit_index-5-fit_diff-1-*')));
+                n3 = numel(dir(fullfile('output', '*SEIRu8-series-2-fit_index-3-fit_diff-0-*')));
                 ok = isreal(A) && isfinite(A(1, 2)) && A(1, 5) == 2 && abs(A(1, 4) - pen) < 1e-6 && n5 > 0 && n3 > 0;
                 detail = sprintf('AICc = %.4g, numparams = %d (expected 2), penalty = %.4f (expected %.4f); files: %d for series 1, %d for series 2', ...
                     A(1, 2), A(1, 5), A(1, 4), pen, n5, n3);

@@ -4,6 +4,14 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v2.3.1 (2026-12-22)
+
+- MATLAB and Python now evaluate negative binomial methods 3 and 4 with the stable method 5 formula, fixing the variance exponent at 1 and 2 respectively. The parameter counts and dispersion bounds are unchanged. Refitting can materially change estimates and profile intervals near the Poisson limit.
+- Exact zeros are retained in least squares and absolute deviations. After conditioning, a zero count mean contributes zero loss for a zero observation and infinite loss for a positive observation. All count samplers return zero at a zero mean.
+- Each observed series must map to a distinct state. Multi-series outputs identify the series position, state and level or increment flag. Comparisons and ensembles verify the saved series before reuse. Single-series filenames are unchanged.
+- Recreate forecasts in a clean output folder before comparing models or pooling forecasts. The saved forecast configuration now uses version 2. Older forecasts cannot be reused by these workflows.
+- Regression tests cover large counts at low dispersion, zero means, invalid mappings, distinct exports and detection of swapped series.
+
 ## v2.3.0 (2026-12-18)
 
 The default fit no longer assumes Poisson noise, and a Poisson fit of over-dispersed counts now says so.

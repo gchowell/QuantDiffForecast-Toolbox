@@ -78,7 +78,7 @@ M=M_INP; % number of parameter draws to display
 
 model=model_INP;
 params=params_INP;
-vars=vars_INP;
+vars=qdfValidateSeries(vars_INP);
 
 for j=1:params.num
     if params.initial(j)<params.LB(j) || params.initial(j)>params.UB(j)
@@ -120,6 +120,11 @@ if isfile(fullFilePath)
 else
     warning('File does not exist. Creating a data file with zeros.')
     data=[(0:1:windowsize1-1)' zeros(windowsize1,length(vars.fit_index))];
+end
+
+if size(data,2) ~= 1 + numel(vars.fit_index)
+    error('QuantDiffForecast:SeriesCount', ...
+        'Each observation column of %s needs one entry in vars.fit_index.',cadfilename1);
 end
 
 % Time grid in real time units (data index times DT), consistent with

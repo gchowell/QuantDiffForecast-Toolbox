@@ -82,7 +82,7 @@ M=M_INP; % number of bootstrap realizations to characterize parameter uncertaint
 
 model=model_INP;
 params=params_INP;
-vars=vars_INP;
+vars=qdfValidateSeries(vars_INP);
 
 for j=1:params.num
     if params.initial(j)<params.LB(j) | params.initial(j)>params.UB(j)
@@ -242,11 +242,13 @@ cc1=1;
 for i=tstart1:1:tend1  %rolling window analysis
 
     x=1;
-    %load(strcat('./output/Forecast-ODEModel-',cadfilename1,'-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(x)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat'),'-mat')
 
     outputDir = fullfile(basePath, 'output');
-    fileName = strcat('Forecast-ODEModel-',cadfilename1,'-model_name-',model.name,'-fit_index-',num2str(vars.fit_index(x)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat');
+    forecastSeries = qdfSeriesInfo(vars,x);
+    fileName = qdf_forecast_matname(cadfilename1,model.name,vars,params.fixI0, ...
+        method1,dist1,i,tend1,windowsize1,0,x);
     fullFilePath = fullfile(outputDir, fileName);
+    qdfCheckSavedSeries(fullFilePath,forecastSeries);
     % Keep this script's own estimate accumulators: the saved runner workspace loaded
     % here contains the same variables (as they were when it was saved) and would
     % overwrite earlier windows, e.g. with bootstrap medians from runs before Nov 2026.
@@ -301,10 +303,12 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     for j=1:length(vars.fit_index)
 
-        %load(strcat('./output/Forecast-ODEModel-',cadfilename1,'-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat'),'-mat')
 
-        fileName = strcat('Forecast-ODEModel-',cadfilename1,'-model_name-',model.name,'-fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-0.mat');
+        forecastSeries = qdfSeriesInfo(vars,j);
+        fileName = qdf_forecast_matname(cadfilename1,model.name,vars,params.fixI0, ...
+            method1,dist1,i,tend1,windowsize1,0,j);
         fullFilePath = fullfile(outputDir, fileName);
+        qdfCheckSavedSeries(fullFilePath,forecastSeries);
         % Keep this script's own estimate accumulators: the saved runner workspace loaded
         % here contains the same variables (as they were when it was saved) and would
         % overwrite earlier windows, e.g. with bootstrap medians from runs before Nov 2026.
@@ -326,9 +330,8 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         T = array2table(performanceC);
         T.Properties.VariableNames(1:6) = {'time','calibration_period','MAE','MSE','Coverage 95%PI','WIS'};
-        %writetable(T,strcat('./output/performance-calibration-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv'))
 
-        fileName = strcat('performance-calibration-','model_name-',model.name,'-fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv');
+        fileName = strcat('performance-calibration-','model_name-',model.name,forecastSeries.token,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv');
         fullFilePath = fullfile(outputDir, fileName);
         writetable(T, fullFilePath);
 
@@ -415,16 +418,14 @@ for i=tstart1:1:tend1  %rolling window analysis
         % <================================ Save short-term forecast results ==================================>
         % <=========================================================================================>
 
-        %save(strcat('./output/Forecast-ODEModel-',cadfilename1,'-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat'),'-mat')
 
         forecastdata = qdfForecastData(timevect2, data_all(:,j), [median1 LB1 UB1]);
 
         T = array2table(forecastdata);
         T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
         T=addForecastMedians(T,modelMedian,false);
-        %writetable(T,strcat('./output/Forecast-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-tstart-',num2str(i),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv'))
 
-        fileName = strcat('Forecast-','model_name-',model.name,'-fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv');
+        fileName = strcat('Forecast-','model_name-',model.name,forecastSeries.token,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv');
         fullFilePath = fullfile(outputDir, fileName);
         writetable(T, fullFilePath);
 
@@ -446,9 +447,8 @@ for i=tstart1:1:tend1  %rolling window analysis
         combinedQuantilesTable = array2table(combinedQuantiles, 'VariableNames', quantNamesRanked);
 
         % Exporting the quantile forecast file
-        %writetable(combinedQuantilesTable,strcat('./output/quantile-model_name-',model.name,'-vars.fit_index-',num2str(vars.fit_index(j)),'-tstart-',num2str(i),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv'))
 
-        fileName = strcat('quantile-','model_name-',model.name,'-fit_index-',num2str(vars.fit_index(j)),'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv');
+        fileName = strcat('quantile-','model_name-',model.name,forecastSeries.token,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(i),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-horizon-0-',caddisease,'-',datatype,'.csv');
         fullFilePath = fullfile(outputDir, fileName);
         writetable(combinedQuantilesTable, fullFilePath);
 

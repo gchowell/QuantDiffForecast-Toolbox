@@ -428,7 +428,7 @@ function name = savedRunName(optionsHandle, W, H)
 global method1
 [cad, ~, ~, dist, ~, ~, model, params, vars] = optionsHandle();
 if ~isempty(method1) && method1 > 0, dist = method1; end   % same rule as the runners
-name = qdf_forecast_matname(cad, model.name, vars.fit_index(1), params.fixI0, method1, dist, 1, 1, W, H);
+name = qdf_forecast_matname(cad, model.name, vars, params.fixI0, method1, dist, 1, 1, W, H, 1);
 end
 
 function fig = findDisplay(prop, text, needLegend)

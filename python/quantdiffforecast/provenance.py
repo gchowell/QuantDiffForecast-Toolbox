@@ -41,7 +41,7 @@ def forecast_config(opts, data):
                     noise=opts.effective_dist1(), starts=opts.numstartpoints, bootstrap=opts.B,
                     solver=ode_profile(), data=data)
     # Save separate digests so a mismatch identifies the changed input.
-    return {"version": 1, **{key: value_hash(value) for key, value in settings.items()}}
+    return {"version": 2, **{key: value_hash(value) for key, value in settings.items()}}
 
 
 def check_forecast_config(saved, expected, path):

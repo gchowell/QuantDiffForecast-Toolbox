@@ -119,7 +119,9 @@ AE = nan(nW, nH, K); SE = AE; C50 = AE; C95 = AE; WIS = AE; WISL = AE; MED = AE;
 OBS = nan(nW, nH); WISB = nan(nW, nH); ORIGIN = nan(nW, 1); usedWindows = zeros(nW,1);
 R.files = cell(nW, K);
 
-members = qdfForecastMembers(optionsHandles,fitIdx,basePath);
+[members,selection] = qdfForecastMembers(optionsHandles,fitIdx,basePath);
+R.series = selection;
+fitIdx = R.series.position;
 for w = 1:nW
     tstart = windows(w, 1); W = windows(w, 2);
     obsRef = [];
@@ -133,8 +135,8 @@ for w = 1:nW
                 error('quantdiffCompareForecasts:window','Models scored together must share the baseline window.');
             end
         end
-        fname = qdf_forecast_matname(member.cad,member.modelName,member.index,paramsk.fixI0, ...
-            member.method,member.dist,tstart,tend(w),W,horizon);
+        fname = qdf_forecast_matname(member.cad,member.modelName,member.config.vars,paramsk.fixI0, ...
+            member.method,member.dist,tstart,tend(w),W,horizon,fitIdx);
         fpath = fullfile(outputDir, fname);
         if ~isfile(fpath) && doRun && tend(w) == tstart
             fprintf('quantdiffCompareForecasts: running %s for rows %d-%d, horizon %d ...\n', labels{k}, tstart, tstart + W - 1, horizon);
@@ -247,9 +249,9 @@ R.windows = windows; R.horizon = horizon; R.aggregate = agg; R.baseline = baseTy
 if doSave
     if ~isfolder(outputDir), mkdir(outputDir); end
     stem = fullfile(outputDir, ['scores-comparison-' regexprep(tag, '[\s/\\:*?"<>|]+', '_')]);
-    writetable(R.perHorizon, [stem '-perhorizon.csv']);
-    writetable(R.byHorizon, [stem '-byhorizon.csv']);
-    writetable(R.summary, [stem '-summary.csv']);
+    writetable(R.perHorizon, [stem '-perhorizon' R.series.suffix '.csv']);
+    writetable(R.byHorizon, [stem '-byhorizon' R.series.suffix '.csv']);
+    writetable(R.summary, [stem '-summary' R.series.suffix '.csv']);
     R.savedTo = stem;
 end
 

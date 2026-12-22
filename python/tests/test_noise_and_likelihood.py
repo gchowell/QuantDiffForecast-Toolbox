@@ -111,3 +111,75 @@ def test_default_tolerances_resolve_the_objective():
     current = abs(sse() / reference_value - 1)
     assert current < 2e-7                 # 2.7e-8 when written
     assert former > 5 * current           # 2.8e-6 with the tolerances used until v2.1.1
+
+
+@pytest.mark.parametrize("method, power", [(3, 1), (4, 2)])
+def test_fixed_exponent_likelihood_against_finite_sum(method, power):
+    # d is a placeholder for these two methods. Neither fit estimates it.
+    for alpha in (1e-12, 1e-8, 1e-6, 1e-4, .3, 50):
+        value = objective_value(MU, Y, method, alpha, 3.7)
+        assert value == objective_value(MU, Y, 5, alpha, power)
+        assert abs(value - reference(MU, Y, alpha, power)) < 1e-8
+
+
+def test_method3_high_count_rate_contrast():
+    # The original gamma subtraction reversed the ordering of these rates.
+    mu, step, a = 100000, 70, 1e-8
+    counts = [99800, 100200]
+    y = np.tile(counts, 50)
+    direct = 100 * math.fsum(
+        step * math.log1p(a) / a - math.fsum(math.log1p(step / (mu + a*j)) for j in range(yi))
+        for yi in counts)
+
+    def score(rate):
+        return objective_value(np.full(y.size, rate), y, 3, a, 1)
+
+    assert abs(2 * (score(mu + step) - score(mu)) - direct) < 1e-5
+    assert direct > 0
+
+
+@pytest.mark.parametrize("method", [1, 3, 4, 5])
+def test_exact_zero_count_likelihood(method):
+    def loss(mu, y, **kw):
+        return objective_value(mu, y, method, .8, 1.3, **kw)
+
+    assert loss([0, 0], [0, 0]) == 0
+    assert loss([0, 5, 0], [0, 3, 0]) == loss([5], [3])
+    assert loss([0, 5], [1, 3]) == np.inf
+    assert np.isfinite(loss([1e-10], [1]))
+    assert loss([0, 0, 0, 5], [7, 0, 9, 3], n_series=2, fix_initial=True) == loss([5], [3])
+    assert objective_value(MU, Y, method, 0, 1.3) == objective_value(MU, Y, 1, 0, 1)
+    with pytest.raises(q.QuantDiffForecastError, match="InvalidScoreInput"):
+        loss([-1, 2], [0, 2])
+
+
+def test_impossible_count_cannot_be_accepted(monkeypatch):
+    # The trial API must let the search continue. Strict evaluation must stop.
+    from quantdiffforecast.examples import options_forecast_SEIR_flu1918_dist1_3
+    opt = options_forecast_SEIR_flu1918_dist1_3()
+    ctx = core.ObjectiveContext(opt.model, opt.params, opt.vars, 3,
+                                np.arange(3.), np.array([4., 0, 1]))
+    monkeypatch.setattr(core, "solve_ode", lambda *args: np.zeros((3, 5)))
+    z = np.r_[opt.params.initial, 4, 1, 1]
+    assert ctx(z) == np.inf
+    with pytest.raises(q.QuantDiffForecastError, match="InvalidObjective"):
+        ctx.evaluate(z)
+
+
+@pytest.mark.parametrize("method", [0, 6])
+def test_residuals_at_zero(method):
+    assert objective_value([1, 0], [1, 0], method, 0, 0, 1, True) == 0
+    assert objective_value([0, 0], [0, 0], method, 0, 0) == 0
+    assert objective_value([0], [2], method, 0, 0) == (4 if method == 0 else 2)
+
+
+@pytest.mark.parametrize("dist", [1, 2, 3, 4, 5])
+def test_zero_means_generate_only_zero_counts(dist):
+    from quantdiffforecast.noise import observation_draws
+    rng = np.random.default_rng(3)
+    for first in (None, [4, 7]):
+        x = observation_draws([0, 3, 0, 0, 0, 2], 10000, dist, 2, 1.5, rng, 2, first)
+        assert not x[[2, 4]].any()
+        assert np.all(x[[1, 5]].sum(axis=1) > 0)
+        expected = np.zeros(2) if first is None else np.asarray(first)
+        assert np.all(x[[0, 3]] == expected[:, None])

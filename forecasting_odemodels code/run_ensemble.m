@@ -45,7 +45,7 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 %     'Seed'              seed of the trajectory sample and of the baselines (default 1);
 %                         the ensemble's and the members' scores do not depend on it
 %     'Plot'              true/false (default true)
-%     'FitIndex'          which fitted variable's file to read (default 1)
+%     'FitIndex'          one-based observation position (default 1)
 %
 %   Output R (struct): calibrationperiods, weights (nW x K), rule, members
 %   (names), performanceC_models / performanceF_models (nW x 4 x K: MAE MSE
@@ -56,14 +56,6 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 %   WIS_baselines (nW x 2: empirical persistence, log-linear trend; see baselineForecast),
 %   relWIS_ens (nW x 2), relWIS_models (nW x K x 2) at the full horizon,
 %   AICcs (nW x K), files (the .mat files read).
-%
-%   Writer-side note: the runners build the same file name inline
-%   (the 'Forecast-ODEModel-' strcat near the per-window save in
-%   Run_Forecasting_ODEModel.m and Run_Fit_ODEModel.m). Replacing that
-%   strcat with qdf_forecast_matname(cadfilename1, model.name, vars.fit_index(j),
-%   params.fixI0, method1, dist1, i, tend1, windowsize1, forecastingperiod)
-%   keeps writer and reader in one place; until then the helper reproduces the
-%   current convention exactly.
 %
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -105,7 +97,9 @@ R = struct('calibrationperiods', calibrationperiods1(:)', 'members', {modelNames
 needVars = {'forecast2', 'AICcs', 'MAECSS', 'MSECSS', 'PICSS', 'WISCSS', 'MAEFSS', 'MSEFSS', 'PIFSS', 'WISFSS', ...
             'timevect1', 'timevect2', 'timevect_all', 'data_all', 'data1', 'datalatest', 'forecastingperiod'};
 
-members = qdfForecastMembers(optionsHandles,fitIdx,basePath);
+[members,selection] = qdfForecastMembers(optionsHandles,fitIdx,basePath);
+R.series = selection;
+fitIdx = R.series.position;
 for w = 1:nW
     windowsize1 = calibrationperiods1(w);
     curves = cell(1, K); AICc = nan(1, K); WISC = nan(1, K); S = cell(1, K);
@@ -115,8 +109,8 @@ for w = 1:nW
         member = members{k};
         params_INP = member.params;
         method1 = member.method;
-        fname = qdf_forecast_matname(member.cad,member.modelName,member.index,params_INP.fixI0, ...
-                                     method1,member.dist,tstart1,tend1,windowsize1,forecastingperiod1);
+        fname = qdf_forecast_matname(member.cad,member.modelName,member.config.vars,params_INP.fixI0, ...
+                                     method1,member.dist,tstart1,tend1,windowsize1,forecastingperiod1,fitIdx);
         fpath = fullfile(outputDir, fname);
         if ~isfile(fpath)
             error('run_ensemble:missing', ['Result file for model %d (%s), window %d not found:\n  %s\n', ...
@@ -168,7 +162,7 @@ for w = 1:nW
 
     data1 = S{1}.data1(:, [1 fitIdx+1]); datalatest = S{1}.datalatest(:, [1 fitIdx+1]);   % [time, fitted variable fitIdx]
     for k = 2:K
-        if ~isequal(size(S{k}.datalatest), size(S{1}.datalatest)) || ~isequaln(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
+        if ~isequaln(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
             error('run_ensemble:data', 'Model %d (%s) was fitted to different data than model 1; members must share the observed series.', k, modelNames{k});
         end
     end
@@ -194,7 +188,7 @@ for w = 1:nW
     % --- outputs for this window ---
     suffix = strcat('-model_name-', name_ensemble, '-weight_type1-', num2str(weight_type1), '-method-', num2str(method1), ...
         '-dist-', num2str(dist1_1), '-tstart-', num2str(tstart1), '-tend-', num2str(tend1), ...
-        '-calibrationperiod-', num2str(windowsize1), '-horizon-', num2str(forecastingperiod1), '-', caddisease1, '-', datatype1, '.csv');
+        '-calibrationperiod-', num2str(windowsize1), '-horizon-', num2str(forecastingperiod1), '-', caddisease1, '-', datatype1, R.series.suffix, '.csv');
 
     tv = S{1}.timevect_all;
     dA = S{1}.data_all(:, fitIdx);
@@ -253,7 +247,7 @@ for w = 1:nW
     end
 
     if doPlot
-        figure('Name', sprintf('%s, calibration %d', name_ensemble, windowsize1));
+        figure('Name', sprintf('%s%s, calibration %d', name_ensemble, R.series.suffix, windowsize1));
         for k = 1:K
             subplot(1, K + 1, k)
             plotPanel(S{k}.timevect2, curves{k}, quantile(curves{k}, [0.5 0.025 0.975], 2), S{k}.timevect1, tv, dA, forecastingperiod1, ...
@@ -273,7 +267,7 @@ for w = 1:nW
     end
 end
 
-save(fullfile(outputDir, strcat('performancemetrics-', name_ensemble, '-weight_type1-', num2str(weight_type1), '-', caddisease1, '-', datatype1, '.mat')), 'R', '-mat');
+save(fullfile(outputDir, strcat('performancemetrics-', name_ensemble, '-weight_type1-', num2str(weight_type1), '-', caddisease1, '-', datatype1, R.series.suffix, '.mat')), 'R', '-mat');
 end
 
 

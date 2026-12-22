@@ -2,7 +2,7 @@
 
 QuantDiffForecast fits ordinary differential equation (ODE) models to one or more observed time series in MATLAB. It estimates parameters, generates short-term forecasts with prediction intervals, and evaluates forecasts against held-out observations. The quick start uses daily influenza counts from San Francisco in 1918. A second example fits reported COVID-19 cases in Spain. You can use your own model by specifying its equations and how each observed series relates to a model state.
 
-**Version 2.3.0.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 2.3.1.** Changes by release are in the [changelog](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
@@ -119,6 +119,10 @@ vars.fit_diff  = [0, 1];
 | Count per interval, such as daily new cases | `1` | `abs([C(1); diff(C)])` for the selected state `C`. The first value uses the initial state. Later values use absolute increments. |
 
 For daily incidence, supply daily counts and choose a nondecreasing cumulative model state. For cumulative observations, use a level mapping. The runner reads each observed column as supplied. Poisson and negative-binomial models require nonnegative integer counts. The count-likelihood runners report negative observations in calibration rows. [Observation mapping](forecasting_odemodels%20code/quantdiffObservationCurve.m)
+
+Map each observed column to a distinct state. For example, assigning both columns to state 5 would assign two initial values to a single state. Both implementations reject that mapping before fitting, even if the flags differ.
+
+For a count likelihood, a predicted mean of zero makes a zero observation certain. A positive observation at that mean has infinite negative log likelihood and rules out the trial parameters. The check applies after conditioning on fixed initial observations. Sampling a zero mean returns zero for every count draw. Least squares and absolute deviations use the fitted values directly, including zeros.
 
 ## Rolling windows and forecast horizons
 
@@ -334,6 +338,8 @@ For $s$ observed series and $W$ rows per series, the effective sample size is $s
 
 ## Outputs
 
+**Upgrading to 2.3.1.** Keep earlier outputs in a separate folder and rerun forecasts before comparison or ensemble pooling. Both readers check the saved configuration version and the selected series. Single-series filenames stay the same. For multi-series files, the second series in the example above uses `series-2-fit_index-5-fit_diff-1`. The fields identify the observed column after time, the model state, and its level or increment flag. Filenames use one-based positions in both languages. Joint outputs use the first member's state and flag. Each model's input file is resolved using its own mapping.
+
 All paths below are relative to `forecasting_odemodels code/output/`. A forecast trajectory is saved for each observed series and window. For parameter estimates, start with the parameter CSV and then check the corresponding MAT file for convergence and bound diagnostics.
 
 | File or prefix | What it contains |
@@ -461,7 +467,8 @@ Every figure in this section was generated with conditional fitting in release 2
 | --- | --- |
 | Check input validation | `qdfSmokeTest([7 8])` checks that unsupported methods and negative count observations are caught. |
 | Exercise the main workflows | `qdfSmokeTest()` runs the first eight tests. `qdfSmokeTest2()` adds ten checks, including multiple series and rolling windows. `qdfSmokeTest3(1:3)` covers recovery plotting, a fit with three free model parameters and a profile of κ. `qdfSmokeTest3(4)` fits and plots the bundled Spain under-reporting example using the first 60 observations. |
-| Check the observation noise and the method 5 likelihood | Run `qdfTestNoiseAndLikelihood` in the MATLAB code directory (in Octave after `pkg load statistics`). It compares the likelihood with a reference summed without large differences, down to the Poisson limit, and checks the noise draws without over-dispersion and the two input errors. [Noise and likelihood checks](forecasting_odemodels%20code/qdfTestNoiseAndLikelihood.m) |
+| Check the observation noise and count likelihoods | Run `qdfTestNoiseAndLikelihood` in the MATLAB code directory (in Octave after `pkg load statistics`). It checks all three negative binomial models against a finite sum, verifies the ordering of high-count rates near the Poisson limit and covers exact zeros in scores and draws. [Noise and likelihood checks](forecasting_odemodels%20code/qdfTestNoiseAndLikelihood.m) |
+| Check multiple observed series | Run `qdfTestSeriesIntegrity` for mappings, filenames and detection of mislabeled files. Run `testMultiSeriesExports` in MATLAB for the fitted multi-series workflow. |
 | Check the over-dispersion warning of Poisson fits and the default fitting method | Run `qdfTestOverdispersionCheck` in the MATLAB code directory (in Octave after `pkg load statistics`). It checks the threshold, known dispersions, simulated Poisson and negative-binomial counts, and a Poisson fit of the 1918 series. [Over-dispersion checks](forecasting_odemodels%20code/qdfTestOverdispersionCheck.m) |
 | Check bootstrap inference for an estimated initial state | From the MATLAB code directory run `qdfTestBootstrapInitial`. In Octave, run `pkg load statistics` first. The check refits the Poisson accumulator, tests all seven observation distributions across two series and estimates coverage at a known mean. |
 | Check both initial-state settings on prospective influenza forecasts in Octave | After `pkg load statistics`, run `qdfTestInfluenzaForecastOctave`. It fits 17 observations and checks the next 10 dates using Octave’s LSODE and Nelder–Mead solvers. In MATLAB, `testProspectiveForecastCSV` exercises the native runner and CSV export. |

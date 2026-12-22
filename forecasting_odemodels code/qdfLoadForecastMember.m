@@ -18,5 +18,8 @@ if ~isequaln(F.forecastConfig,member.config) || ~isequaln(F.data,member.data)
         ['The saved configuration or input data differ for %s. Give distinct configurations ' ...
          'distinct model.name values or regenerate the intended forecast.'],path);
 end
+if isfield(member,'series')
+    qdfCheckSavedSeries(path,member.series,available);
+end
 F = rmfield(F,{'forecastConfig','data'});
 end

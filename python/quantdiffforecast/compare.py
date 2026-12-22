@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -18,23 +19,35 @@ import pandas as pd
 from .weight_rules import ensemble_weight_rule, relative_wis_weights, write_ensemble_weights
 
 from .baseline import baseline_forecast, empirical_targets
-from .config import Options, load_data
+from .config import Options, QuantDiffForecastError, load_data, series_metadata, series_tag, validate_mapping
 from .provenance import check_forecast_config, forecast_config
-from .runners import forecast_npz_name, forecast_table, load_forecast, run_forecasting
+from .runners import forecast_member_name, forecast_table, load_forecast, run_forecasting
 from .scoring import (QUANTILE_NAMES, _forecast_truth, compute_quantiles, forecast_scores,
                       scores_from_quantiles, wis_from_quantiles)
 
 LEVELS_Q = np.concatenate([[0.01, 0.025], np.round(np.arange(0.05, 0.951, 0.05), 2), [0.975, 0.99]])
 
 
-def _forecast_path(o: Options, fit_pos, tstart, tend, W, horizon):
-    return os.path.join(o.outdir(), forecast_npz_name(
-        o.cadfilename1, o.model.name, o.vars.fit_index[fit_pos], o.params.fixI0, o.method1,
-        o.effective_dist1(), tstart, tend, W, horizon))
+def _series_suffix(options_list, position):
+    """Check every member before loading or generating any forecasts."""
+    if not len(options_list):
+        raise QuantDiffForecastError("At least one forecast member is required.")
+    if (isinstance(position, (bool, np.bool_)) or not isinstance(position, Integral)
+            or position < 0):
+        raise QuantDiffForecastError("fit_index must be a 0-based integer series position.")
+    for k, o in enumerate(options_list):
+        validate_mapping(o.vars)
+        if position >= len(o.vars.fit_index):
+            raise QuantDiffForecastError(f"fit_index {position} is out of range for member {k + 1}.")
+    # The selected observation can correspond to a different state in each model.
+    if any(len(o.vars.fit_index) > 1 for o in options_list):
+        return "-" + series_tag(options_list[0].vars, int(position), include_position=True)
+    return ""
 
 
 def _member_paths(options_list, expected, fit_pos, tstart, tend, W, horizon):
-    paths = [_forecast_path(o, fit_pos, tstart, tend, W, horizon) for o in options_list]
+    paths = [os.path.join(o.outdir(), forecast_member_name(o, fit_pos, tstart, tend, W, horizon))
+             for o in options_list]
     seen = {}
     for path, config in zip(paths, expected):
         key = os.path.normcase(os.path.realpath(path))
@@ -45,9 +58,14 @@ def _member_paths(options_list, expected, fit_pos, tstart, tend, W, horizon):
     return paths
 
 
-def _load_member(path, expected):
+def _load_member(path, expected, variables, position):
     result = load_forecast(path)
-    check_forecast_config(result.get("meta", {}).get("forecast_config"), expected, path)
+    meta = result.get("meta", {})
+    check_forecast_config(meta.get("forecast_config"), expected, path)
+    # All slices share a configuration digest, so also verify the saved slice.
+    if any(meta.get(key) != value for key, value in series_metadata(variables, position).items()):
+        raise QuantDiffForecastError(f"Saved forecast {path} does not match the requested series. "
+                                     "Regenerate the forecast with the current runner.")
     return result
 
 
@@ -63,6 +81,8 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     """
     if isinstance(options_list, Options):
         options_list = [options_list]
+    suffix = _series_suffix(options_list, fit_index)
+    fit_index = int(fit_index)
     K = len(options_list)
     windows = np.atleast_2d(np.asarray(windows))
     if windows.shape[1] != 2 or np.any(windows < 1) or np.any(windows != np.floor(windows)):
@@ -110,7 +130,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
                     f"quantdiffCompareForecasts:missing - No result file for {labels[k]}, "
                     f"calibration rows {tstart}-{tstart + W - 1}, horizon {horizon}:\n  {fpath}\n"
                     "Run run_forecasting first, or call this function with run=True.")
-            F = _load_member(fpath, expected[k])
+            F = _load_member(fpath, expected[k], o.vars, fit_index)
             files[w][k] = os.path.basename(fpath)
             nCalib = F["data1"].shape[0]
             obs = F["datalatest"][:, [0, fit_index + 1]]
@@ -184,13 +204,16 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     if not np.isfinite(OBS).all():
         summary[["coverage50", "coverage95"]] = np.nan
     R = {"perHorizon": per, "byHorizon": byH, "summary": summary, "windows": windows,
-         "horizon": horizon, "aggregate": aggregate, "baseline": baseline, "files": files}
+         "horizon": horizon, "aggregate": aggregate, "baseline": baseline, "files": files,
+         "series": series_metadata(options_list[0].vars, fit_index)}
     if save:
         outdir = options_list[0].outdir()
         stem = os.path.join(outdir, "scores-comparison-" + re.sub(r'[\s/\\:*?"<>|]+', "_", name))
-        per.to_csv(stem + "-perhorizon.csv", index=False)
-        byH.to_csv(stem + "-byhorizon.csv", index=False)
-        summary.to_csv(stem + "-summary.csv", index=False)
+        R["savedFiles"] = {}
+        for key in ("perHorizon", "byHorizon", "summary"):
+            path = f"{stem}-{key.lower()}{suffix}.csv"
+            R[key].to_csv(path, index=False)
+            R["savedFiles"][key] = path
         R["savedTo"] = stem
     if verbose:
         print(f"\nForecast comparison: {nW} window(s), horizon {horizon}, baseline: {baseline}. "
@@ -312,10 +335,13 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
     """run_ensemble: pool the saved forecasts of several models.
 
     Each member must already have been run (run_forecasting) for the same
-    window and horizon. Returns a dict with weights, member and ensemble scores
+    window and horizon. fit_index selects the 0-based position of the observed
+    series in every member. Returns a dict with weights, member and ensemble scores
     and the relative WIS against the flat and trend baselines.
     """
     weight_type1, canonical_rule = ensemble_weight_rule(weight_type1)
+    suffix = _series_suffix(options_list, fit_index)
+    fit_index = int(fit_index)
     K = len(options_list)
     if len(model_names) != K:
         raise ValueError("model_names must have one entry per options object.")
@@ -325,6 +351,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
     nW = cps.size
     outdir = options_list[0].outdir()
     R = {"calibrationperiods": cps, "members": list(model_names), "weight_type1": weight_type1,
+         "series": series_metadata(options_list[0].vars, fit_index),
          "rule": "", "weight_rule": canonical_rule, "weights": np.full((nW, K), np.nan), "AICcs": np.full((nW, K), np.nan),
          "performanceC_models": np.full((nW, 4, K), np.nan),
          "performanceF_models": np.full((nW, 4, K), np.nan),
@@ -341,7 +368,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
                 raise FileNotFoundError(f"run_ensemble:missing - Result file for model {k + 1} "
                                         f"({model_names[k]}), window {W} not found:\n  {fpath}\n"
                                         "Run run_forecasting for it first.")
-            F = _load_member(fpath, expected[k])
+            F = _load_member(fpath, expected[k], options_list[k].vars, fit_index)
             S.append(F)
             curves.append(np.maximum(F["forecast2"], 0))
             AICc[k] = F["AICcs"][-1, 1]
@@ -377,7 +404,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
         o0 = options_list[0]
         sfx = (f"-model_name-{name_ensemble}-weight_type1-{weight_type1}-method-{o0.method1}-dist-"
                f"{o0.effective_dist1()}-tstart-{tstart}-tend-{tend}-calibrationperiod-{W}-horizon-"
-               f"{forecastingperiod}-{o0.caddisease}-{o0.datatype}.csv")
+               f"{forecastingperiod}-{o0.caddisease}-{o0.datatype}{suffix}.csv")
         nF = nCalib + forecastingperiod
         ftab = forecast_table(S[0]["timevect2"], S[0]["data_all"][:, fit_index],
                               forecast1[:, 0], forecast1[:, 1], forecast1[:, 2])
@@ -429,7 +456,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
                           f"{name_ensemble} ({winfo['rule']})", S[0]["timevect1"], S[0]["timevect2"],
                           datalatest, forecastingperiod,
                           path=os.path.join(outdir, f"fig-ensemble-{re.sub(r'[^0-9a-zA-Z_-]', '_', name_ensemble)}"
-                                                    f"-calibrationperiod-{W}.png"))
+                                                    f"-calibrationperiod-{W}{suffix}.png"))
         if verbose:
             print(f"Window {W}: weights {np.round(weights1, 3)} ({winfo['rule']}); ensemble "
                   f"calibration WIS {perfC_e[3]:.3g} vs members {np.round(WISC, 3)}")

@@ -89,7 +89,7 @@ M=M_INP; % number of bootstrap realizations to characterize parameter uncertaint
 
 model=model_INP;
 params=params_INP;
-vars=vars_INP;
+vars=qdfValidateSeries(vars_INP);
 
 for j=1:params.num
     if params.initial(j)<params.LB(j) | params.initial(j)>params.UB(j)
@@ -347,7 +347,7 @@ numericalAudit = struct('profile',[], 'originalFits',{{}}, 'bootstrapFits',{{}})
 AICcs=[];
 paramss=[];
 composite12=[];
-forecast_outputs = struct('tstart', {}, 'fit_index', {}, 'forecastdata', {});
+forecast_outputs = struct('tstart', {}, 'position', {}, 'fit_index', {}, 'fit_diff', {}, 'forecastdata', {});
 performanceC_all = [];
 performanceF_all = [];
 
@@ -907,7 +907,11 @@ for i=tstart1:1:tend1  %rolling window analysis
         T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
         T = addForecastMedians(T,median(forecast1,2),false);
 
-        if numel(vars.fit_index) == 1 && tstart1 == tend1
+        if numel(vars.fit_index) > 1
+            series = qdfSeriesInfo(vars,j);
+            fileName = sprintf('Forecast_%s%s_t%d%s.csv',window_file_token, ...
+                replicate_file_token,i,series.token);
+        elseif tstart1 == tend1
             fileName = sprintf('Forecast_%s%s.csv', window_file_token, replicate_file_token);
         else
             fileName = sprintf('Forecast_%s%s_t%d_idx%d.csv', window_file_token, ...
@@ -918,7 +922,9 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         out_idx = numel(forecast_outputs) + 1;
         forecast_outputs(out_idx).tstart = i;
+        forecast_outputs(out_idx).position = j;
         forecast_outputs(out_idx).fit_index = vars.fit_index(j);
+        forecast_outputs(out_idx).fit_diff = vars.fit_diff(j);
         forecast_outputs(out_idx).forecastdata = forecastdata;
 
 

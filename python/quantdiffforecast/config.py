@@ -102,12 +102,50 @@ class Vars:
     def __post_init__(self):
         self.label = list(self.label)
         self.initial = np.atleast_1d(np.asarray(self.initial, dtype=float)).copy()
-        self.fit_index = np.atleast_1d(np.asarray(self.fit_index, dtype=int)).copy()
-        self.fit_diff = np.atleast_1d(np.asarray(self.fit_diff, dtype=int)).copy()
+        validate_mapping(self)
 
     @property
     def num(self) -> int:
         return len(self.label)
+
+
+def validate_mapping(v: Vars):
+    """Validate before converting to integers, including after options edits.
+
+    A state can have only one fitted initial value. Mapping two observations
+    to that state would silently replace the first value with the second.
+    """
+    if np.shape(v.initial) != (v.num,):
+        raise QuantDiffForecastError("vars.initial must contain one value per state in vars.label.")
+    idx = np.atleast_1d(np.asarray(v.fit_index))
+    diff = np.atleast_1d(np.asarray(v.fit_diff))
+    if idx.ndim != 1 or diff.ndim != 1 or not idx.size or idx.size != diff.size:
+        raise QuantDiffForecastError(
+            "vars.fit_index and vars.fit_diff must be nonempty vectors of the same length.")
+    if (idx.dtype.kind not in "iuf" or not np.isfinite(idx).all() or
+            np.any(idx != np.floor(idx)) or np.any(idx < 0) or np.any(idx >= v.num)):
+        raise QuantDiffForecastError("vars.fit_index must hold valid 0-based integer state positions.")
+    if len(np.unique(idx)) != idx.size:
+        raise QuantDiffForecastError(
+            "Duplicate states in vars.fit_index are unsupported. Use a distinct state per series.")
+    if diff.dtype.kind not in "biuf" or not np.all((diff == 0) | (diff == 1)):
+        raise QuantDiffForecastError("vars.fit_diff must contain only 0 (level) or 1 (increment).")
+    v.fit_index = idx.astype(int)
+    v.fit_diff = diff.astype(int)
+
+
+def series_tag(v: Vars, position: int, *, include_position=False) -> str:
+    """Filename key for one measured series. MATLAB uses one-based indices."""
+    state = f"fit_index-{v.fit_index[position] + 1}"
+    if len(v.fit_index) == 1 and not include_position:
+        return state
+    return f"series-{position + 1}-{state}-fit_diff-{v.fit_diff[position]}"
+
+
+def series_metadata(v: Vars, position: int) -> dict:
+    """Identify this slice within the configuration shared by all series."""
+    return {"series_index0": int(position), "fit_index0": int(v.fit_index[position]),
+            "fit_diff": int(v.fit_diff[position])}
 
 
 @dataclass
@@ -233,11 +271,7 @@ def validate_options(opts: Options, caller="QuantDiffForecast"):
             raise QuantDiffForecastError(
                 "values in params.initial should lie within their parameter bounds "
                 "defined by params.LB and params.UB")
-    v = opts.vars
-    if len(v.fit_index) != len(v.fit_diff):
-        raise QuantDiffForecastError("vars.fit_index and vars.fit_diff must have the same length.")
-    if np.any(v.fit_index < 0) or np.any(v.fit_index >= v.num):
-        raise QuantDiffForecastError("vars.fit_index must hold 0-based state positions.")
+    validate_mapping(opts.vars)
 
 
 def load_data(opts: Options) -> np.ndarray:

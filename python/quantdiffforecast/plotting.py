@@ -21,6 +21,7 @@ import re
 
 import numpy as np
 
+from .config import series_tag
 from .scoring import mquantile
 
 # one visual system for every figure
@@ -120,7 +121,7 @@ def plot_forecast(result, save=True, show=False):
     figs = []
     H = result.forecastingperiod
     for w in result.windows:
-        for s in w.series:
+        for j, s in enumerate(w.series):
             fig, ax = plt.subplots(figsize=(8, 4.8))
             _fan(ax, s, H)
             ax.set_ylabel(_ylabel(result, s))
@@ -128,7 +129,7 @@ def plot_forecast(result, save=True, show=False):
             ax.set_title(f"{o.model.name}: {kind}, calibration rows {w.tstart}-"
                          f"{w.tstart + result.windowsize1 - 1}", loc="left", fontsize=11, color=INK)
             ax.legend(frameon=False, fontsize=8, loc="upper left")
-            tag = _fname(f"{o.model.name}-fit_index-{s.fit_index + 1}-tstart-{w.tstart}-"
+            tag = _fname(f"{o.model.name}-{series_tag(o.vars, j)}-tstart-{w.tstart}-"
                          f"calibrationperiod-{result.windowsize1}-horizon-{H}")
             figs.append(_finish(fig, os.path.join(result.output_dir, f"fig-{kind}-{tag}.png"),
                                 save, show))

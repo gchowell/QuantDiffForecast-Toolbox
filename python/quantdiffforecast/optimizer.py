@@ -34,7 +34,7 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.stats import qmc
 
-from .config import QuantDiffForecastError, check_method
+from .config import QuantDiffForecastError, check_method, validate_mapping
 from .core import ObjectiveContext, observation_curve, ode_profile, solve_ode
 
 _T = 1e6
@@ -142,6 +142,7 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
     pin      optional vector of the same length; non-NaN entries are held fixed
     rng      numpy Generator for the start points (replaces the global RNG)
     """
+    validate_mapping(vars)
     rng = np.random.default_rng() if rng is None else rng
     data1 = np.asarray(data1, dtype=float)
     timevect = data1[:, 0] * DT
@@ -453,7 +454,7 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
         "numericalProfile": ode_profile(), "optimizerObjective": optimizerFval,
         "finalObjective": fval, "objectiveDifference": fval - optimizerFval,
         "parameters": P.copy(), "initialConditions": IC.copy(), "calibrationTimes": timevect,
-        "numberOfObservations": ydata.size, "method": method1, "zeroReplacement": 0.001,
+        "numberOfObservations": ydata.size, "method": method1, "zeroReplacement": 0.0,
         "optimizerExitflag": flagg, "optimizationAttempts": attempt,
         "LB": LB.copy(), "UB": UB.copy(), "multistartExitflag": multistartExitflag,
         "polishExitflag": polishExitflag, "polishImproved": polishImproved,

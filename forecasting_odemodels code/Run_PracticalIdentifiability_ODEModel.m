@@ -118,7 +118,7 @@ M=M_INP; % number of bootstrap realizations to characterize parameter uncertaint
 
 model=model_INP;
 params=params_INP;
-vars=vars_INP;
+vars=qdfValidateSeries(vars_INP);
 
 for j=1:params.num
     if params.initial(j)<params.LB(j) || params.initial(j)>params.UB(j)

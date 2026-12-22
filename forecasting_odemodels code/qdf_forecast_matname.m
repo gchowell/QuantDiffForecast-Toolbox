@@ -1,28 +1,37 @@
-function fname = qdf_forecast_matname(cadfilename1, modelname, fit_index, fixI0, method1, dist1, tstart, tend, windowsize, horizon)
+function fname = qdf_forecast_matname(cadfilename1, modelname, fit_index, fixI0, method1, dist1, tstart, tend, windowsize, horizon, position)
 %QDF_FORECAST_MATNAME  Name of the per-window forecast .mat written by the runners.
 %
-%   fname = qdf_forecast_matname(cadfilename1, model.name, vars.fit_index(j), ...
-%               params.fixI0, method1, dist1, tstart, tend, windowsize1, forecastingperiod)
+%   fname = qdf_forecast_matname(cad, model.name, vars, params.fixI0, ...
+%       method1, dist1, tstart, tend, windowsize, horizon, position)
 %
-%   Reproduces, character for character, the file name built by
-%   Run_Forecasting_ODEModel / Run_Fit_ODEModel for the 'Forecast-ODEModel-...'
-%   workspace dump: the data file name carries its .txt extension (the runners
-%   append it when missing) and the fitted-variable index appears as
-%   '-fit_index-<k>'. Readers such as run_ensemble call this helper instead of
-%   rebuilding the name, so a change in the convention is made in one place.
-%   The runners can call it too (see run_ensemble header).
+%   position is the one-based observation column after time.
+%   The legacy ten-argument form accepts a single numeric state index.
 %
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
 % <============================================================================>
 
+if isstruct(fit_index)
+    if nargin < 11
+        error('QuantDiffForecast:InvalidSeriesPosition','Supply the observed series position.');
+    end
+    series = qdfSeriesInfo(fit_index,position);
+    token = series.token;
+else
+    if nargin ~= 10 || ~isnumeric(fit_index) || ~isscalar(fit_index) || ~isreal(fit_index) || ...
+            ~isfinite(fit_index) || fit_index<1 || fit_index~=fix(fit_index)
+        error('QuantDiffForecast:InvalidFitIndices', ...
+            'Use a scalar state index for one series or pass vars and an observation position.');
+    end
+    token = sprintf('-fit_index-%d',fit_index);
+end
 cadfilename1 = char(cadfilename1);
 if ~endsWith(cadfilename1, '.txt', 'IgnoreCase', true)
     cadfilename1 = [cadfilename1 '.txt'];
 end
 fname = strcat('Forecast-ODEModel-', cadfilename1, ...
     '-model_name-', char(modelname), ...
-    '-fit_index-', num2str(fit_index), ...
+    token, ...
     '-fixI0-', num2str(fixI0), ...
     '-method-', num2str(method1), ...
     '-dist-', num2str(dist1), ...
