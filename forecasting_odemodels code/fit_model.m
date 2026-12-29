@@ -434,11 +434,10 @@ if flagg <= 0
 end
 
 % Optional derivative-free polish of the returned solution (see header).
-% CONVERGED describes the parameter vector actually returned: true when it is the
-% MultiStart solution with a positive exit flag and no polish changed it, or when
-% the polish pass that produced it converged (exit flag 1) with a feasible raw
-% candidate. An improved but unconverged or projected polish point is still
-% returned (it is a better point) but is reported as not converged.
+% CONVERGED describes the parameter vector actually returned. It requires
+% the current solution's own positive solver exit flag. A replacement from
+% rescaling or polishing cannot inherit a previous solver's success. A polish
+% candidate must also be feasible before projection or subsequently confirmed.
 multistartExitflag = flagg;
 converged = flagg > 0;
 polishExitflag = NaN; polishImproved = false; confirmExitflag = NaN; polishSkipped = false;
@@ -463,9 +462,12 @@ if nFree > 0 && all(isfinite(P)) && isfinite(fval) && (fscaleNew < 1e-2 * fscale
         qc = min(max(qc(:)', LBq), UBq);
         fc2 = localUnbound(fc2) * fscaleNew;
         rescale.exitflag = flc;
-        if isfinite(fc2) && fc2 < fval
-            P = fromQ(qc); fval = fc2; rescale.improved = true;
-            if flc > 0, converged = true; end
+        if isfinite(fc2) && (fc2 < fval || (fc2 == fval && flc > 0 && ~converged))
+            rescale.improved = fc2 < fval;
+            P = fromQ(qc); fval = fc2;
+            % This vector supersedes the previous solution. Its own exit
+            % flag determines convergence, even when the objective improved.
+            converged = flc > 0;
         end
         rescale.objectiveAfter = fval;
     catch
@@ -507,8 +509,9 @@ if doPolish && nFree > 0 && all(isfinite(P)) && ~polishSkipped
             if improvedNow
                 qP = qTry; P = fromQ(qP); fval = fTry; polishImproved = true;
                 converged = (polishExitflag == 1) && feasible;
-            elseif polishExitflag == 1 && feasible
-                converged = converged || flagg > 0;                % polish confirms the SQP point
+            elseif polishExitflag == 1 && feasible && isfinite(fTry) && fTry == fval && ~converged
+                % A successful tie resolves the fit only at the point returned by that solver.
+                qP = qTry; P = fromQ(qP); converged = true;
             end
             % A second pass only when the first one left the point unconverged
             % (budget exhausted or projected): it restarts from the improved point.
@@ -527,9 +530,9 @@ if doPolish && nFree > 0 && all(isfinite(P)) && ~polishSkipped
             [qc, fc2, flc] = fmincon(fqs, qP, [], [], [], [], LBq, UBq, [], optConfirm);
             qc = min(max(qc(:)', LBq), UBq);
             fc2 = localUnbound(fc2) * fscale;
+            confirmExitflag = flc;
             if flc > 0 && isfinite(fc2) && fc2 <= fval + 1e-9 * max(1, abs(fval))
-                qP = qc; P = fromQ(qP); fval = min(fc2, fval); converged = true;
-                confirmExitflag = flc;
+                qP = qc; P = fromQ(qP); fval = fc2; converged = true;
             end
         catch
             % keep the polished point, reported as not converged

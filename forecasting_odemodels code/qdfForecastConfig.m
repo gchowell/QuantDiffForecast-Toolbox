@@ -6,7 +6,8 @@ if isfield(params,'composite'), params = rmfield(params,'composite'); end
 if isfield(vars,'num'), vars = rmfield(vars,'num'); end
 if isfield(vars,'window'), vars = rmfield(vars,'window'); end
 [~, solver] = quantdiffODEOptions(vars.initial);
-cfg = struct('version',2,'method',method,'dist',dist,'starts',starts,'bootstrap',B, ...
+% Version 3 requires a bootstrap acceptance audit and compacted, accepted draws.
+cfg = struct('version',3,'method',method,'dist',dist,'starts',starts,'bootstrap',B, ...
     'model',snapshot(model),'params',snapshot(params),'vars',snapshot(vars),'solver',solver);
 end
 

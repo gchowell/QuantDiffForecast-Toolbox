@@ -59,10 +59,13 @@ expectError(@() quantdiffCompareForecasts({free,same},[1 17],10,'Run',true), ...
     'QuantDiffForecast:forecastCollision');
 assert(~isfile(files{1}));
 data1 = data(1:17,:); datalatest = data;
+bootstrapStatus = qdfBootstrapStatus(1,1,1,0,0,true);
+bootstrapAccepted = true; %#ok<NASGU>
 for k = 1:2
     forecastConfig = members{k}.config; %#ok<NASGU>
-    forecast2 = repmat(data(1:27,2) + (k-1)*100,1,11); %#ok<NASGU>
-    save(files{k},'data','forecastConfig','data1','datalatest','forecast2','-mat');
+    forecast2 = repmat(data(1:27,2) + (k-1)*100,1,bootstrapStatus.predictiveDraws); %#ok<NASGU>
+    save(files{k},'data','forecastConfig','data1','datalatest','forecast2', ...
+        'bootstrapStatus','bootstrapAccepted','-mat');
 end
 R = compare({free,fixed});
 assert(R.summary.WIS(1)==0 && R.summary.WIS(2)>0 && all(R.summary.nTargets==10));
@@ -70,8 +73,9 @@ assert(R.summary.WIS(1)==0 && R.summary.WIS(2)>0 && all(R.summary.nTargets==10))
 datalatest(19,2) = NaN;
 for k = 1:2
     forecastConfig = members{k}.config; %#ok<NASGU>
-    forecast2 = repmat(data(1:27,2) + (k-1)*100,1,11); %#ok<NASGU>
-    save(files{k},'data','forecastConfig','data1','datalatest','forecast2','-mat');
+    forecast2 = repmat(data(1:27,2) + (k-1)*100,1,bootstrapStatus.predictiveDraws); %#ok<NASGU>
+    save(files{k},'data','forecastConfig','data1','datalatest','forecast2', ...
+        'bootstrapStatus','bootstrapAccepted','-mat');
     if k == 1
         expectError(@() compare({free,fixed}),'quantdiffCompareForecasts:data');
     end
@@ -86,7 +90,7 @@ expectError(@() run_ensemble({same},{'fixed'},-1,17,10,'unused','Plot',false), .
 % required ensemble fields must still produce the ensemble's own error.
 partial = qdfLoadForecastMember(files{1},members{1},'forecast1','forecast2');
 assert(isequal(fieldnames(partial),{'forecast2'}));
-assert(isequal(partial.forecast2,repmat(data(1:27,2),1,11)));
+assert(isequal(partial.forecast2,repmat(data(1:27,2),1,bootstrapStatus.predictiveDraws)));
 expectError(@() run_ensemble({free},{'free'},-1,17,10,'unused','Plot',false), ...
     'run_ensemble:vars');
 forecastConfig = members{1}.config;
@@ -125,6 +129,7 @@ end
 
 function varargout = testOptions(tag, fixedBeta)
 [varargout{1:15}] = options_forecast_SEIR_flu1918_dist1_3;
+varargout{6} = 1;
 varargout{7}.name = tag;
 if fixedBeta
     varargout{8}.fixed(1) = 1;

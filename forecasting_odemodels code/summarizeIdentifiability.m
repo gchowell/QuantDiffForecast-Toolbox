@@ -1,5 +1,5 @@
-function S = summarizeIdentifiability(output_Dir, windowsize1, num_replicates, ...
-                                      estimated_indices, true_values, labels, noiseCheck)
+function [S,included] = summarizeIdentifiability(output_Dir, windowsize1, num_replicates, ...
+                                      estimated_indices, true_values, labels, noiseCheck, expectedConfig)
 %SUMMARIZEIDENTIFIABILITY  Recovery metrics of a simulation-based identifiability study.
 %
 %   S = summarizeIdentifiability(output_Dir, windowsize1, num_replicates, ...
@@ -10,7 +10,12 @@ function S = summarizeIdentifiability(output_Dir, windowsize1, num_replicates, .
 %   (via Run_PracticalIdentifiability_ODEModel) and returns one row per window
 %   size W and estimated slot with:
 %
+%   Optional output included(w,r) identifies the exact replicates used for plots.
+%   If supplied, expectedConfig must match the current study's saved settings.
 %     files            result files found for this W
+%     bootstrap_excluded  failed or unverified replicates excluded before scoring
+%     bootstrap_review, bootstrap_warning   included replicates in these categories
+%     bootstrap_accepted, bootstrap_requested  refit totals over included replicates
 %     converged        replicates that enter the metrics: point fit converged
 %                      (numericalAudit) AND, when noiseCheck is given, noise
 %                      provenance matched
@@ -78,6 +83,7 @@ if nargin < 6
          'plotPracticalIdentifiabilityResults calls it with these arguments automatically after a run.']);
 end
 if nargin < 7, noiseCheck = []; end
+if nargin < 8, expectedConfig = []; end
 
 % Fail early and informatively when the results folder is wrong: otherwise the
 % loop finds nothing and the first visible error is writetable failing at the end.
@@ -94,7 +100,7 @@ if ~isfolder(output_Dir)
         'Results folder not found:\n  %s\nCheck the current folder (pwd) and the study folder name.%s', output_Dir, hint);
 end
 resultFiles = dir(fullfile(output_Dir, 'results_W*_rep*.mat'));
-if isempty(resultFiles)
+if isempty(resultFiles) && isempty(dir(fullfile(output_Dir,'BootstrapAudit-results_W*_rep*.mat')))
     error('summarizeIdentifiability:noResults', ...
         'No results_W<W>_rep<r>.mat files in %s. Run the study first (plotPracticalIdentifiabilityResults with run_flag = true).', output_Dir);
 end
@@ -107,31 +113,34 @@ if numel(true_values) ~= numel(estimated_indices) || numel(labels) ~= numel(esti
 end
 
 nP = numel(estimated_indices);
-rows = cell(0, 17);
+rows = cell(0, 22);
+included = false(numel(windowsize1),num_replicates);
 missingSidecarWarned = false;
 
 for w = 1:numel(windowsize1)
     W = windowsize1(w);
     est = []; med = []; lb = []; ub = []; pii = []; hit = []; mcse = []; rfrac = []; pscale = [];
     nfiles = 0; nconv = 0; nmismatch = 0;
+    nexcluded = 0; nreview = 0; nwarn = 0; naccepted = 0; nrequested = 0;
 
     for r = 1:num_replicates
         f = fullfile(output_Dir, sprintf('results_W%s_rep%d.mat', numberToken(W), r));
-        if ~isfile(f), continue, end
-        nfiles = nfiles + 1;
-
-        R = load(f, 'paramss', 'param_bootmedian', 'fracLB', 'fracUB', 'numericalAudit');
+        if isfile(f)
+            nfiles = nfiles + 1;
+        elseif ~isfile(fullfile(output_Dir,sprintf('BootstrapAudit-results_W%s_rep%d.mat',numberToken(W),r)))
+            continue
+        end
+        try
+            status = qdfCheckBootstrapFile(f,expectedConfig);
+        catch err
+            nexcluded = nexcluded + 1;
+            warning('summarizeIdentifiability:bootstrapExcluded', ...
+                'Excluding W=%d replicate %d. %s',W,r,err.message);
+            continue
+        end
+        R = load(f, 'paramss', 'param_bootmedian', 'fracLB', 'fracUB');
         W0 = whos('-file', f); hasMCSE = any(strcmp({W0.name}, 'MCSE_PII'));
         if hasMCSE, Rm = load(f, 'MCSE_PII'); end
-
-        % Convergence filter: the point fit on the replicate's data.
-        ok = true;
-        if isfield(R, 'numericalAudit') && isfield(R.numericalAudit, 'originalFits') ...
-                && ~isempty(R.numericalAudit.originalFits) ...
-                && isfield(R.numericalAudit.originalFits{1}, 'converged')
-            ok = logical(R.numericalAudit.originalFits{1}.converged);
-        end
-        if ~ok, continue, end
 
         % Noise-model provenance check against the sidecar written by
         % Run_PracticalIdentifiability_ODEModel.
@@ -161,7 +170,12 @@ for w = 1:numel(windowsize1)
             end
         end
 
+        included(w,r) = true;
         nconv = nconv + 1;
+        nreview = nreview + strcmp(status.status,'REVIEW');
+        nwarn = nwarn + strcmp(status.status,'PASS WITH WARNING');
+        naccepted = naccepted + status.accepted;
+        nrequested = nrequested + status.requested;
         c = 1 + (estimated_indices - 1) * 3;                    % estimate column of each slot
         est(end+1, :) = R.paramss(1, c);                       %#ok<AGROW>
         lb (end+1, :) = R.paramss(1, c + 1);                   %#ok<AGROW>
@@ -173,7 +187,7 @@ for w = 1:numel(windowsize1)
         end
         % PII (NaN where undefined; never Inf or complex), range fraction and
         % headline scale of every slot; older result files are handled there.
-        [~, scaleRow, piiRow, fracRow] = quantdiffReadPII(f, estimated_indices);
+        [~, scaleRow, piiRow, fracRow] = quantdiffReadPII(f, estimated_indices, false);
         pii(end+1, :)    = piiRow;                             %#ok<AGROW>
         rfrac(end+1, :)  = fracRow;                            %#ok<AGROW>
         pscale(end+1, :) = scaleRow;                           %#ok<AGROW>
@@ -190,10 +204,11 @@ for w = 1:numel(windowsize1)
     end
 
     n = size(est, 1);
+    totals = {nexcluded,nreview,nwarn,naccepted,nrequested};
     for p = 1:nP
         th = true_values(p);
         if n == 0
-            rows(end+1, :) = {W, labels{p}, th, nfiles, 0, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN}; %#ok<AGROW>
+            rows(end+1, :) = {W, labels{p}, th, nfiles, 0, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, totals{:}}; %#ok<AGROW>
             continue
         end
         covg = mean(lb(:, p) <= th & th <= ub(:, p));
@@ -202,7 +217,7 @@ for w = 1:numel(windowsize1)
         rows(end+1, :) = {W, labels{p}, th, nfiles, nconv, ...             %#ok<AGROW>
             biasMLE, relbias, mean(med(:, p)) - th, sqrt(mean((est(:, p) - th).^2)), ...
             covg, sqrt(covg * (1 - covg) / n), median(pii(:, p), 'omitnan'), median(mcse(:, p), 'omitnan'), mean(hit(:, p), 'omitnan'), ...
-            sum(isnan(pii(:, p))), median(rfrac(:, p), 'omitnan'), median(pscale(:, p), 'omitnan')};
+            sum(isnan(pii(:, p))), median(rfrac(:, p), 'omitnan'), median(pscale(:, p), 'omitnan'), totals{:}};
     end
     if nmismatch > 0
         fprintf('W = %d: %d replicate(s) excluded for noise-model mismatch.\n', W, nmismatch);
@@ -212,7 +227,8 @@ end
 S = cell2table(rows, 'VariableNames', {'W', 'parameter', 'truth', 'files', 'converged', ...
     'bias_MLE', 'relbias_MLE', 'bias_bootmedian', 'RMSE_MLE', ...
     'coverage95', 'coverage_MCSE', 'median_PII', 'median_MCSE_PII', 'frac_bound_hits', ...
-    'n_PII_undefined', 'median_rangeFrac', 'PII_scale'});
+    'n_PII_undefined', 'median_rangeFrac', 'PII_scale', ...
+    'bootstrap_excluded','bootstrap_review','bootstrap_warning','bootstrap_accepted','bootstrap_requested'});
 
 writetable(S, fullfile(output_Dir, 'recovery_summary.csv'));
 end

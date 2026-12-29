@@ -4,6 +4,28 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v2.4.0 (2026-12-29)
+
+MATLAB and Python now exclude unresolved bootstrap fits from inference. Rerunning an analysis can change estimates, intervals and forecast scores.
+
+### Upgrading
+
+- Archive existing results and regenerate fits and forecasts before reusing them. Saved forecasts now use configuration version 3. Comparisons and ensembles require a valid bootstrap audit and matching inputs.
+- When a saved rerun fails the bootstrap checks, a failure record blocks reuse of the earlier forecast. A successful rerun clears the record. Regenerate older parameter recovery replicates to include them in new summaries.
+
+### Changed
+
+- The runners check that the optimizer converged at the returned parameters, the objective is finite, the parameters are within bounds and the trajectories are complete and finite. A replacement solution after rescaling or polishing must establish its own convergence. An unresolved original fit stops inference for that window.
+- Bootstrap retries use the same simulated observations. The starting-point budget increases from 1 to 5 to 10, with higher solver limits on the final attempt. Valid predictive draws are required for acceptance.
+- Parameter intervals, derived quantities, Monte Carlo errors, bound-hit fractions, forecasts and scores use only accepted refits. Each accepted refit contributes 20 predictive draws for a released window.
+- Parameter recovery studies continue after a failed bootstrap replicate. Summaries exclude failed or unverified replicates and report how many included replicates received a warning or require review.
+
+### Added
+
+- [Per-window bootstrap status](README.md#bootstrap-safeguards) in `bootstrap-diagnostics-*.csv`, with retry and recovery counts, the accepted fraction and the number of predictive draws. MATLAB saves the attempt history in `numericalAudit`. Python exposes `res.bootstrap_diagnostics` and the `bootstrap_audit` for each window.
+- With the default settings, full acceptance gives `PASS`. Acceptance from 99% to below 100% gives `PASS WITH WARNING`. From 95% to below 99%, `REVIEW` marks provisional results. Below 95%, `FAIL` withholds inference. Configure these thresholds with `params.bootstrapMinAcceptance` and `params.bootstrapReviewThreshold`.
+- [Two MATLAB checks for the 1918 influenza example](README.md#check-the-1918-influenza-example). The controlled check exercises all four outcomes. The native forecast check accepted 300 of 300 datasets and verified 6,000 predictive draws.
+
 ## v2.3.1 (2026-12-22)
 
 - MATLAB and Python now evaluate negative binomial methods 3 and 4 with the stable method 5 formula, fixing the variance exponent at 1 and 2 respectively. The parameter counts and dispersion bounds are unchanged. Refitting can materially change estimates and profile intervals near the Poisson limit.

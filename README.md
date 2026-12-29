@@ -2,9 +2,11 @@
 
 QuantDiffForecast fits ordinary differential equation (ODE) models to one or more observed time series in MATLAB. It estimates parameters, generates short-term forecasts with prediction intervals, and evaluates forecasts against held-out observations. The quick start uses daily influenza counts from San Francisco in 1918. A second example fits reported COVID-19 cases in Spain. You can use your own model by specifying its equations and how each observed series relates to a model state.
 
-**Version 2.3.1.** Changes by release are in the [changelog](CHANGELOG.md).
+**Version 2.4.0** · [Changelog](CHANGELOG.md) · [Upgrading from an earlier version](#outputs)
 
-[Quick start](#quick-start) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
+MATLAB and Python now retry unresolved bootstrap fits on the same simulated data. Only accepted refits contribute to uncertainty estimates and forecast scores. Check the [bootstrap status](#bootstrap-safeguards) for each window before interpreting the results.
+
+[Quick start](#quick-start) · [Bootstrap safeguards](#bootstrap-safeguards) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
 ## Requirements and installation
 
@@ -42,12 +44,13 @@ import quantdiffforecast as q
 from quantdiffforecast.examples import options_forecast_SEIR_flu1918_dist1_3
 
 res = q.run_forecasting(options_forecast_SEIR_flu1918_dist1_3(), 1, 1, 17, 10, seed=1)
+print(res.bootstrap_diagnostics)
 print(res.windows[0].series[0].performance_forecasting)
 ```
 
-Results are written to `output/` in the folder you run from. CSV files have the same names and columns as the MATLAB ones, and `.npz` files replace `.mat` files. The one exception is the parameter-histogram CSV, whose Python name drops the backslash of a TeX label such as `\beta`. Point estimates are deterministic and are expected to match the MATLAB toolbox to optimizer tolerance. Bootstrap intervals and forecast scores agree to Monte Carlo error, because MATLAB and NumPy draw different random numbers from the same seed.
+Python writes results to `output/` in the working directory by default. It uses `.npz` files for numerical results and JSON for failed forecast audits. The CSV exports follow the MATLAB conventions. Python drops the backslash from parameter labels such as `\beta` in histogram filenames.
 
-The port has been checked against the reference values in this toolbox's tests and the results reported in this README. A direct comparison with a MATLAB run is pending, and `python/demos/05_compare_with_matlab.py` automates it. See [`python/README.md`](python/README.md) for the MATLAB-to-Python function table, how to define your own model, and how the port was made.
+In the [1918 influenza check](#check-the-1918-influenza-example), MATLAB and Python agreed on the point estimates to the precision shown. The optimizers and random number generators differ, so retry counts, intervals and scores can vary even with the same seed. Use [the comparison script](python/demos/05_compare_with_matlab.py) for a broader check. See the [Python guide](python/README.md) for the function table and custom models.
 
 ## Quick start
 
@@ -61,7 +64,7 @@ rng(1, 'twister');
 Run_Forecasting_ODEModel(forecastOptions, 1, 1, 17, 10);
 ```
 
-The two `1` arguments select one window starting at row 1. The runner fits the observed data, refits 300 bootstrap datasets and generates 20 predictive draws per refit. The resulting 6,000 draws include parameter and observation uncertainty.
+The two `1` arguments select one window starting at row 1. The runner requests 300 bootstrap datasets. Each accepted refit contributes 20 predictive draws, including observation noise. If all 300 are accepted, the forecast contains 6,000 draws. The [window status](#bootstrap-safeguards) reports the actual count.
 
 | Period | MATLAB rows | Time labels in the file | Observed counts at the endpoints |
 | --- | --- | --- | --- |
@@ -97,6 +100,43 @@ plotFit_ODEModel(fitOptions, 1, 1, 17);
 To inspect trajectories before fitting, use `plotODEModel(fitOptions)`. Both named quick-start options use method 3, 300 bootstrap datasets and `numstartpoints = 10`. Their starting values and lower bounds for β differ. Calling a runner **without arguments** selects a different options file. The default fit uses method 3 (negative-binomial likelihood) and 300 bootstrap datasets. The default forecast uses method 3 and 100 bootstrap datasets. The default fit used Poisson likelihood through version 2.2.0. [Named fit options](forecasting_odemodels%20code/options_fit_SEIR_flu1918_dist1_3.m) · [Default fit](forecasting_odemodels%20code/options_fit.m) · [Default forecast](forecasting_odemodels%20code/options_forecast.m)
 
 The Spain example fits reported cases using an SEIR model with an unreported infectious compartment. To fit the first 60 observations with a negative-binomial likelihood, run `Run_Fit_ODEModel(@options_fit_SEIR_unreported_covid_spain_dist1_3, 1, 1, 60)`. A Poisson fit is also provided. [Spain data](forecasting_odemodels%20code/input/curve-cases-covid-spain.txt) · [Negative-binomial options](forecasting_odemodels%20code/options_fit_SEIR_unreported_covid_spain_dist1_3.m) · [Poisson options](forecasting_odemodels%20code/options_fit_SEIR_unreported_covid_spain_dist1_1.m)
+
+## Bootstrap safeguards
+
+Read the `status` column in `bootstrap-diagnostics-*.csv` for each calibration window. In Python, `res.bootstrap_diagnostics` collects the same summaries across windows. The acceptance rate is the number of accepted datasets divided by the number requested (`B`). A successful retry counts once.
+
+| Status | Default acceptance rate | Accepted with B = 300 | How to use the result |
+| --- | --- | ---: | --- |
+| `PASS` | 100% | 300 | All requested datasets contributed, including any recovered on retry. |
+| `PASS WITH WARNING` | At least 99% and below 100% | 297–299 | Results use the accepted subset. Check the reasons for the exclusions. |
+| `REVIEW` | At least 95% and below 99% | 285–296 | Results are provisional. Inspect unresolved fits before reporting intervals or scores. |
+| `FAIL` | Below 95% | 0–284 | The runner withholds inference for this window and saves diagnostics when output is enabled. |
+
+**The original fit must also pass.** If the fit to the observed data remains unresolved, the runner stops before generating bootstrap datasets. A `PASS` confirms numerical acceptance. Evaluate forecast coverage separately on held-out observations and use [simulation studies](#practical-identifiability-simulations) to check parameter interval coverage.
+
+### How retries work
+
+The optimizer must converge at the parameter values it returns. The runner checks that the objective is finite, the parameters lie within the bounds for that dataset, and the trajectories are finite and complete on the requested time grid. A valid optimum at a bound remains eligible. A refit also needs valid predictive draws.
+
+For an unresolved bootstrap fit, the runner retries the **same simulated dataset**. It sets the starting-point budget to 1, then 5, then 10, increasing solver limits on the final attempt. The optimizer can add seed and perturbed starts. No replacement dataset is drawn. When a window meets the minimum threshold, its parameter intervals, derived quantities, bound-hit fractions, Monte Carlo errors, forecasts and scores all use the same accepted subset.
+
+To investigate exclusions, inspect `numericalAudit.bootstrapAttempts` in the MATLAB bootstrap file or `res.windows[0].bootstrap_audit["bootstrapAttempts"]` for the first Python window. The `bootstrapAccepted` mask refers to the original dataset order. Saved estimates and trajectories already contain only accepted refits, so applying the mask again would misalign them.
+
+### Check the 1918 influenza example
+
+Run these commands from the MATLAB code folder with `qdfTestBootstrap1918.m` installed. The controlled check injects failures. The forecast check runs the SEIR model with seed 1, method 3, 17 calibration days, a 10-day horizon and 300 bootstrap datasets. It writes separate outputs under the model name `SEIR-1918-QC`. Save open figures first because the forecast runner closes them.
+
+```matlab
+C = qdfTestBootstrap1918('controlled');
+disp(struct2table(C))
+
+S = qdfTestBootstrap1918('forecast');
+disp(struct2table(S))
+```
+
+The controlled check should end with `All controlled safeguard checks passed.` Its four cases accept 20/20, 99/100, 19/20 and 18/20 datasets, respectively. The deliberate `FAIL` in the last case verifies that the runner releases zero draws.
+
+In the native MATLAB forecast check, the estimated transmission rate was **β = 0.7721** and the estimated dispersion was **α = 1.693**. All 300 refits passed on the first attempt. The saved arrays contained 300 model trajectories and 6,000 predictive draws, each covering 27 days. The Python run recovered two refits on retry and also accepted all 300. Both runs yielded `PASS`. A different retry count alone does not indicate a problem.
 
 ## Using your own data
 
@@ -182,7 +222,7 @@ disp(R.summary)   % all shared targets
 
 The following scores describe the earlier release, which included the fixed first count in the likelihood. Regenerating the forecasts with conditional fitting can change the numerical results. On this series neither initialization wins at every origin. The window-specific model fits the calibration rows more closely, yet from the 14- and 17-observation origins it forecasts worse than the quick-start model. From the 17-observation origin, its mean WIS over the ten held-out days is about 280, against 49 for the quick-start model, and its 95% prediction intervals contain none of the ten counts, against seven. From the 20-observation origin the ranking reverses, with a mean WIS of about 150 against 320. Averaged over the three origins, its mean WIS is about 181 against 132. A closer fit to the calibration rows does not imply a better forecast, and one origin is not enough to rank models.
 
-Comparisons and ensembles verify the saved fitting settings and numeric input data before reusing a forecast. A missing single-window forecast can be generated with the run option. A mismatched or older file without a configuration record requires an explicit rerun of the forecast runner. Preserve a historical run under a separate output location before replacing it. By default, `'Run', false` requires saved files. Give each model configuration a distinct `model.name` when changing settings, such as the bootstrap count, that do not appear in filenames. For files from a rolling run such as `Run_Forecasting_ODEModel(opts, 1, 3, 17, 10)`, use `[1 17; 2 17; 3 17]` and `'Tend', 3` to match the saved filenames. For multiple observed series, `'FitIndex', 2` selects the second fitted series.
+Comparisons and ensembles check the saved settings, input data, selected series and bootstrap audit before reusing a forecast. A missing single-window forecast can be generated with the run option. Rerun the forecast explicitly if its configuration differs or its bootstrap audit is missing or invalid. Preserve a historical run under a separate output location before replacing it. By default, `'Run', false` requires saved files. Give each model configuration a distinct `model.name` when changing settings, such as the bootstrap count, that do not appear in filenames. For files from a rolling run such as `Run_Forecasting_ODEModel(opts, 1, 3, 17, 10)`, use `[1 17; 2 17; 3 17]` and `'Tend', 3` to match the saved filenames. For multiple observed series, `'FitIndex', 2` selects the second fitted series.
 
 `R.perHorizon` has one row per model, origin and target. `R.byHorizon` averages over origins for each lead, and `R.summary` averages over all targets with finite scores for every model and the chosen baseline. Summary `relWIS` is the mean model WIS divided by the mean baseline WIS. For daily counts, use `'Aggregate', 7` to score weekly totals. The scorer sums each predictive trajectory and the observations over successive seven-day blocks before scoring. A 14-day horizon gives two weekly targets. With a ten-day horizon, only the first seven days form a complete block. [Model comparison](forecasting_odemodels%20code/quantdiffCompareForecasts.m)
 
@@ -238,7 +278,7 @@ For a comparison across observation windows and choices of free parameters, run 
 
 To evaluate recovery under a specified observation design, simulate series with known parameter values, refit each series and check how often its bootstrap interval contains the truth. The bundled exponential-growth study estimates the growth rate `r` and dispersion α. Its generating values are `r = 0.18` and `α = 5`, with negative-binomial variance $\mu + 5\mu$. [Study script](forecasting_odemodels%20code/plotPracticalIdentifiabilityResults.m) · [Study options](forecasting_odemodels%20code/options_forecast_PII_EXPO_r_dist1_3.m)
 
-Edit **USER SETTINGS** in `plotPracticalIdentifiabilityResults.m`, then run the script by name. It clears the workspace at startup. The shipped settings compare windows of 30, 40 and 50 observations, with 20 simulated datasets per window and 300 bootstrap refits per dataset. The replicate number seeds the simulation across window lengths, so comparisons by replicate are paired. For a short check of this workflow, `qdfSmokeTest3(1)` uses two replicates at one window length.
+Edit **USER SETTINGS** in `plotPracticalIdentifiabilityResults.m`, then run the script by name. It clears the workspace at startup. The shipped settings compare windows of 30, 40 and 50 observations, with 20 simulated datasets per window and 300 requested bootstrap refits per dataset. The replicate number seeds the simulation across window lengths, so comparisons by replicate are paired. For a short check of this workflow, `qdfSmokeTest3(1)` uses two replicates at one window length.
 
 ```matlab
 plotPracticalIdentifiabilityResults
@@ -248,12 +288,16 @@ The replicate runner scores point errors, interval coverage and WIS from the pre
 
 | Question | Columns to read | Interpretation |
 | --- | --- | --- |
-| How many replicates contributed? | `files`, `converged` | Result files found and replicates eligible for summary. A documented failed point fit or mismatched noise record excludes a replicate. |
+| How many replicates contributed? | `files`, `converged` | Result files found and replicates eligible for the summary. Coverage uses the eligible replicates. |
+| Which replicates need attention? | `bootstrap_excluded`, `bootstrap_review`, `bootstrap_warning` | The first counts failed or unverified replicates. The other two count included replicates flagged for review or a warning. |
+| How many refits contributed? | `bootstrap_accepted`, `bootstrap_requested` | Totals across the included replicates for this window length. |
 | Are the estimates close to the truth? | `truth`, `bias_MLE`, `RMSE_MLE`, `bias_bootmedian` | Bias measures systematic error. RMSE also reflects variability. Compare the fitted point estimate with the bootstrap median for evidence of skew or boundary effects. |
 | Do the intervals cover the truth? | `coverage95`, `coverage_MCSE` | Empirical coverage is a **fraction**. With 20 eligible replicates, one missed interval changes coverage by 0.05. |
 | How wide are the intervals? | `PII_scale`, `median_PII`, `median_rangeFrac`, `frac_bound_hits` | Interpret width on the selected scale and check how often estimates accumulate at optimizer bounds. |
 
-In the default study, **read `median_rangeFrac` for `r`** because its optimizer bounds are [0, 10]. For α, the lower bound is positive, so read `median_PII`. Use `run_flag = false` to summarize existing files. Changing truth, constraints or bootstrap settings calls for a distinct results folder and simulated-input base name (`cadfilename1`), since the script skips completed window/replicate pairs. The input files have companion `-noise.mat` records. For Poisson and likelihood-based negative-binomial studies, the summary checks available records against the requested settings. Older results with missing records can enter the summary with a warning. [Recovery summary implementation](forecasting_odemodels%20code/summarizeIdentifiability.m)
+In the default study, **read `median_rangeFrac` for `r`** because its optimizer bounds are [0, 10]. For α, the lower bound is positive, so read `median_PII`. A failed bootstrap excludes that replicate and allows independent replicates to continue. With `run_flag = true`, the MATLAB study script checks existing results before skipping them. Use `run_flag = false` to summarize verified results without refitting.
+
+Use a distinct results folder and simulated-input base name (`cadfilename1`) when changing the truth, constraints or bootstrap settings. The MATLAB study checks companion `-noise.mat` records for Poisson and likelihood-based negative-binomial simulations. A noise mismatch excludes the replicate. A missing noise record triggers a warning, while a missing bootstrap audit excludes the replicate. [Recovery summary implementation](forecasting_odemodels%20code/summarizeIdentifiability.m)
 
 <details>
 <summary>Interval-width measures and simulation options</summary>
@@ -298,9 +342,13 @@ The fitting and profile runners expect a fit-type options function (13 outputs).
 | `vars.initialFcn` (optional) | Function of the current parameters, fitted initial values and calibration window. See [Initial conditions for each window](#initial-conditions-for-each-window). |
 | `params.composite`, `params.composite_name`, `params.extra0` | Optional derived-quantity function and label, and extra data passed to the ODE. Set the function to `[]` when unused. |
 | `method1`, `dist1` | Fitting objective and observation-noise model. The options function sets the global `method1`. See the combinations below. |
-| `B`, `numstartpoints` | Bootstrap datasets per window and starting-point budget for the original fit. The optimizer also adds seed and perturbed starts. |
+| `B`, `numstartpoints` | Requested bootstrap datasets per window and starting-point budget for the original fit. The optimizer also adds seed and perturbed starts. |
+| `params.bootstrapMinAcceptance` | Minimum accepted fraction for releasing results. Default `0.95`. |
+| `params.bootstrapReviewThreshold` | A window that meets the minimum but falls below this fraction receives `REVIEW`. Default `0.99`. |
 | `windowsize1`, `forecastingperiod`, `tstart1`, `tend1` | Calibration length, forecast length, first window-start row and last window-start row. |
 | `getperformance`, `printscreen1` | Enable forecast evaluation/export and selected displays, respectively. Some scoring and console output also occur with these flags off. |
+
+Both thresholds are optional. Set them in the MATLAB options function or on `opts.params` in Python. Use fractions satisfying `0 < bootstrapMinAcceptance <= bootstrapReviewThreshold <= 1`. Choose them before running the analysis and report any changes to the [defaults](#bootstrap-safeguards).
 
 ### Estimation methods and observation models
 
@@ -338,12 +386,18 @@ For $s$ observed series and $W$ rows per series, the effective sample size is $s
 
 ## Outputs
 
-**Upgrading to 2.3.1.** Keep earlier outputs in a separate folder and rerun forecasts before comparison or ensemble pooling. Both readers check the saved configuration version and the selected series. Single-series filenames stay the same. For multi-series files, the second series in the example above uses `series-2-fit_index-5-fit_diff-1`. The fields identify the observed column after time, the model state, and its level or increment flag. Filenames use one-based positions in both languages. Joint outputs use the first member's state and flag. Each model's input file is resolved using its own mapping.
+**Upgrading to 2.4.0.** Archive earlier outputs and regenerate fits and forecasts before reusing them in the updated readers, plotters, comparisons or ensembles. Saved forecasts now use configuration version 3 and include a bootstrap audit. Rerun older parameter recovery replicates to include them in new summaries.
+
+If a saved rerun fails the bootstrap checks, a `BootstrapAudit-*` file blocks reuse of the previous forecast even if its file is still present. Inspect the failure record and rerun the same configuration successfully to clear the block. MATLAB reports `QuantDiffForecast:BootstrapFailed`. Python raises `quantdiffforecast.bootstrap.BootstrapFailure` and stores the diagnostics in the exception’s `audit` attribute.
+
+Single-series filenames stay the same. For multi-series files, the second series in the example above uses `series-2-fit_index-5-fit_diff-1`. The fields identify the observed column after time, the model state, and its level or increment flag. Filenames use one-based positions in both languages. Joint outputs use the first member's state and flag. Each model's input file is resolved using its own mapping.
 
 All paths below are relative to `forecasting_odemodels code/output/`. A forecast trajectory is saved for each observed series and window. For parameter estimates, start with the parameter CSV and then check the corresponding MAT file for convergence and bound diagnostics.
 
 | File or prefix | What it contains |
 | --- | --- |
+| `bootstrap-diagnostics-*.csv` | One record per window with requested, initially accepted, retried, recovered, accepted and unresolved counts, acceptance rate, thresholds, original fit status, final status and predictive draw count. |
+| `BootstrapAudit-*.mat` | MATLAB failure record with the window audit. Python saves a `BootstrapAudit-*.json` record for a failed forecast. |
 | `Forecast-model_name-*.csv` | Observations, 95% prediction limits, both medians, and the point forecast used for scoring. |
 | `performance-calibration-*.csv`, `performance-forecasting-*.csv` | MAE, MSE, 95% prediction interval coverage (%) and WIS. Row `h` of the forecasting file summarizes leads 1 through `h` at one origin. |
 | `scores-byhorizon-*.csv` | One forecast lead per row for a single model and origin. Includes individual errors, coverage indicators, WIS, log-scale WIS and, when available, flat-baseline scores. |
@@ -353,13 +407,13 @@ All paths below are relative to `forecasting_odemodels code/output/`. A forecast
 | `AICc-*.csv` | AICc, its two additive components and the count of estimated quantities. See [Interpreting AICc exports](#interpreting-aicc-exports). |
 | `<label>-histogram-rollingwindow-*.csv` | Ten-bin histogram of the bootstrap estimates of each estimated model parameter and window. `BinEdges` holds the bin centers and `Counts` the bin counts. The prefix is the parameter label, for example `\beta`. Written when `printscreen1 = 1`. |
 | `SCIs-rollingwindow-*.csv`, `PII*-rollingwindow-*.csv` | Log width, optimizer-box width, normalized width, range fraction, selected scale and bound-hit fractions. |
-| `MCSEs-rollingwindow-*.csv` | Monte Carlo standard errors of interval endpoints and log width, estimated by resampling the bootstrap estimates 500 times. `_SE_bootmean` is the standard error of the bootstrap mean. |
-| `bootstraps-ODEModel-*.mat`, `parameters-ODEModel-*.mat` | Bootstrap estimates and noise details in the former. Parameter summaries, `param_bootmedian`, `estimOutsideCI` and optimizer diagnostics (`numericalAudit`) in the latter. |
-| `Forecast-ODEModel-*.mat` | Saved forecast for a window and fitted series. `forecast1` contains bootstrap model trajectories for that series. `forecast2` includes observation noise. |
+| `MCSEs-rollingwindow-*.csv` | Monte Carlo standard errors of interval endpoints and log width, estimated by resampling the accepted bootstrap estimates 500 times. `_SE_bootmean` is the standard error of the bootstrap mean. |
+| `bootstraps-ODEModel-*.mat`, `parameters-ODEModel-*.mat` | Accepted estimates, noise details and the bootstrap audit in the former. Parameter summaries, `param_bootmedian`, `estimOutsideCI` and optimizer diagnostics (`numericalAudit`) in the latter. |
+| `Forecast-ODEModel-*.mat` | Saved forecast with `bootstrapStatus` and `bootstrapAccepted`. For each accepted refit, `forecast1` contains one model trajectory for this series and `forecast2` contains 20 draws with observation noise. |
 | `PLsummary-*.csv`, `PLprofile-param-*.csv`, `PL-*.mat` | Profile intervals and status, pointwise profiles and the full profile result. The default run also saves a PNG. |
 | `results_W<W>_rep<r>.mat`, `recovery_summary.csv` | Results for each simulated replicate and the recovery summary in the study folder. |
 
-The runners report requested, accepted and unresolved bootstrap fits. Unresolved refits can still enter interval estimates, so inspect `numericalAudit` before interpreting narrow intervals. Save the seed, options file, release or source revision, and outputs together. Changing `B`, parameter bounds or optimizer settings can reuse the same filenames.
+Save the seed, options file, release or source revision, and outputs together. Changing `B`, acceptance thresholds, parameter bounds or optimizer settings can reuse the same filenames. Give each configuration a distinct `model.name` or use separate output folders.
 
 ### Interpreting AICc exports
 
@@ -419,7 +473,7 @@ The first four figures show an example fit to the 1918 San Francisco influenza s
   </tr>
 </table>
 
-Every figure in this section was generated with conditional fitting in release 2.1.0 and seed 1, and the numbers in the captions come from that run. The next four figures use the shipped 1918 options and the same input series. From the code folder, run `make_readme_figures(true)` to regenerate all eleven figures of this section. It recomputes five forecasts, one fit without forecasting and one profile likelihood, saves the plotter displays and the four comparisons to `docs/images/`, and lists the files it updated. Its console summary gives the coverage and WIS values quoted in the captions. Calling `make_readme_figures` without an argument reuses the results in `output/readme_figures_cache.mat` and the runs saved in `output/`. [Figure script](forecasting_odemodels%20code/make_readme_figures.m)
+Every figure in this section was generated with conditional fitting in release 2.1.0 and seed 1, and the numbers in the captions come from that run. The next four figures use the shipped 1918 options and the same input series. From the code folder, run `make_readme_figures(true)` to regenerate all eleven figures of this section. It recomputes five forecasts, one fit without forecasting and one profile likelihood, saves the plotter displays and the four comparisons to `docs/images/`, and lists the files it updated. Its console summary gives coverage and WIS for the new run. Values may differ from the historical captions. Calling `make_readme_figures` without an argument checks saved forecasts before reuse and rebuilds forecast summaries from verified MAT files. [Figure script](forecasting_odemodels%20code/make_readme_figures.m)
 
 <p align="center">
   <img src="docs/images/forecast_by_calibration_length.png" alt="Ten-day SEIR forecasts from the first 14, 17 and 20 observations with 50% and 95% prediction intervals" width="100%"><br>
@@ -465,6 +519,7 @@ Every figure in this section was generated with conditional fitting in release 2
 
 | Task or symptom | Command or remedy |
 | --- | --- |
+| Check bootstrap retries and exclusions | Run `qdfTestBootstrap1918('controlled')` and `qdfTestBootstrap1918('forecast')`. See the [expected results](#check-the-1918-influenza-example). |
 | Check input validation | `qdfSmokeTest([7 8])` checks that unsupported methods and negative count observations are caught. |
 | Exercise the main workflows | `qdfSmokeTest()` runs the first eight tests. `qdfSmokeTest2()` adds ten checks, including multiple series and rolling windows. `qdfSmokeTest3(1:3)` covers recovery plotting, a fit with three free model parameters and a profile of κ. `qdfSmokeTest3(4)` fits and plots the bundled Spain under-reporting example using the first 60 observations. |
 | Check the observation noise and count likelihoods | Run `qdfTestNoiseAndLikelihood` in the MATLAB code directory (in Octave after `pkg load statistics`). It checks all three negative binomial models against a finite sum, verifies the ordering of high-count rates near the Poisson limit and covers exact zeros in scores and draws. [Noise and likelihood checks](forecasting_odemodels%20code/qdfTestNoiseAndLikelihood.m) |

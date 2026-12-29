@@ -97,11 +97,18 @@ end
 
 for k = 1:size(runs, 1)
     tag = runs{k, 1};
-    if isfield(R, tag), continue; end
-    fprintf('\n===== make_readme_figures: forecast run %d of %d (%s) =====\n', k, size(runs, 1), tag);
-    rng(seed, 'twister');
-    [~, ~, ~, ~, draws, calib] = Run_Forecasting_ODEModel(runs{k, 2}, 1, 1, runs{k, 3}, H);
-    R.(tag) = summarizeDraws(draws, calib, data, H);
+    file = fullfile(outDir,savedRunName(runs{k,2},runs{k,3},H));
+    if ~isfield(R,tag) || ~isfile(file)
+        fprintf('\n===== make_readme_figures: forecast run %d of %d (%s) =====\n', k, size(runs, 1), tag);
+        rng(seed, 'twister');
+        Run_Forecasting_ODEModel(runs{k,2},1,1,runs{k,3},H);
+    end
+    % A cached summary alone cannot establish which refits were retained.
+    % Recompute it from the validated MAT, even when a previous cache exists.
+    members = qdfForecastMembers({runs{k,2}},1,codeDir);
+    [issued,status] = qdfLoadForecastMember(file,members{1},'forecast2','data1');
+    R.(tag) = summarizeDraws(issued.forecast2,issued.data1,data,H);
+    R.(tag).bootstrapStatus = status;
     save(cacheFile, 'R', 'PLres');
 end
 
@@ -145,22 +152,18 @@ try
     saveDisplay(findDisplay('YLabel', 'Frequency', true),  [808 545],  fullfile(imgDir, 'R0.png'));
     saveDisplay(findall(groot, 'Type', 'figure', 'Number', 500), [1193 487], fullfile(imgDir, 'stateVars.png'));
 catch ME
+    if startsWith(ME.identifier,'QuantDiffForecast:'), rethrow(ME); end
     warning('make_readme_figures:fitDisplays', 'The fit plotter figures were not completed: %s', ME.message);
 end
 close all
 
 % Quick-start forecast: forecast, forecastingPerformance
 try
-    fcFile = fullfile(outDir, savedRunName(fcOpts, W0, H));
-    if ~isfile(fcFile)      % summarized in the cache, but the saved run is no longer in output/
-        fprintf('\n===== make_readme_figures: quick-start forecast (saved run missing) =====\n');
-        rng(seed, 'twister');
-        Run_Forecasting_ODEModel(fcOpts, 1, 1, W0, H);
-    end
     plotForecast_ODEModel(fcOpts, 1, 1, W0, H);
     saveDisplay(findDisplay('YLabel', '(t)', []), [808 494],  fullfile(imgDir, 'forecast.png'));
     saveDisplay(findDisplay('YLabel', 'WIS', []), [1185 897], fullfile(imgDir, 'forecastingPerformance.png'));
 catch ME
+    if startsWith(ME.identifier,'QuantDiffForecast:'), rethrow(ME); end
     warning('make_readme_figures:forecastDisplays', 'The forecast plotter figures were not completed: %s', ME.message);
 end
 close all

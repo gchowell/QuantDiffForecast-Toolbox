@@ -72,7 +72,7 @@ if exist(func2str(options_handle), 'file') ~= 2
 end
 
 global method1   % set as a side effect inside the options function
-[cadfilename1_INP, ~, ~, dist1_INP, ~, ~, model_INP, params_INP, vars_INP, ~, ~, ~, ~, ~, ~] = options_handle();
+[cadfilename1_INP, ~, ~, dist1_INP, starts, requestedB, model_INP, params_INP, vars_INP, ~, ~, ~, ~, ~, ~] = options_handle();
 
 % Same rule as the runners: method1 > 0 selects the error structure.
 dist1 = dist1_INP;
@@ -80,6 +80,8 @@ if ~isempty(method1) && method1 > 0
     dist1 = method1;
 end
 
+studyConfig = qdfForecastConfig(model_INP,params_INP,qdfValidateSeries(vars_INP), ...
+    method1,dist1,starts,requestedB);
 model_name     = model_INP.name;   % full name for file loading
 parts = strsplit(model_name, '-PII');
 model_display  = parts{1};         % short name for titles (EXP, GGM, SIR, SEIR, ...)
@@ -157,11 +159,16 @@ if run_flag
     run_mask = true(1, total_tasks);
     for t = 1:total_tasks
 
-        outfile = result_file_path(output_Dir, task_rep(t), task_ws(t), model_name, false);
+        outfile = result_file_path(output_Dir, task_rep(t), task_ws(t));
 
         if isfile(outfile)
-            fprintf('Output exists: %s - skipping.\n', outfile);
-            run_mask(t) = false;
+            try
+                qdfCheckBootstrapFile(outfile,studyConfig,false);
+                fprintf('Verified existing result %s, skipping.\n',outfile);
+                run_mask(t) = false;
+            catch err
+                warning('QuantDiffForecast:RecoveryRerun','Rerunning %s. %s',outfile,err.message);
+            end
         end
 
     end
@@ -214,8 +221,8 @@ switch dist1
     case 1,      noiseCheck.factor1 = default_or(noise_factor, 1);   % Poisson: factor ignored, stored as passed
     otherwise,   noiseCheck = [];                          % dist1 0/2/6: no provenance check
 end
-recovery = summarizeIdentifiability(output_Dir, windowsize1, num_replicates, ...
-    estimated_indices, true_values, params_label(estimated_indices), noiseCheck);
+[recovery,included] = summarizeIdentifiability(output_Dir, windowsize1, num_replicates, ...
+    estimated_indices, true_values, params_label(estimated_indices), noiseCheck, studyConfig);
 disp(recovery)
 
 % ============================================================================
@@ -225,14 +232,14 @@ disp(recovery)
 close all;
 
 if ismember(plot_type, {'PII', 'both'})
-    plot_PII_figure(output_Dir, error_type, model_name, model_display, ...
-        params_label, estimated_indices, windowsize1, num_replicates);
+    plot_PII_figure(output_Dir, error_type, model_display, ...
+        params_label, estimated_indices, windowsize1, num_replicates, included);
 end
 
 if ismember(plot_type, {'CI_grid', 'both'})
-    plot_CI_grid_figure(output_Dir, error_type, model_name, model_display, ...
+    plot_CI_grid_figure(output_Dir, error_type, model_display, ...
         params_label, estimated_indices, true_values, ...
-        windowsize1, num_replicates);
+        windowsize1, num_replicates, included);
 end
 
 if strcmp(plot_type, 'none')
@@ -242,8 +249,8 @@ end
 % ============================================================================
 % FUNCTION: plot_PII_figure
 % ============================================================================
-function plot_PII_figure(output_Dir, error_type, model_name, model_display, ...
-        params_label, estimated_indices, windowsize1, num_replicates)
+function plot_PII_figure(output_Dir, error_type, model_display, ...
+        params_label, estimated_indices, windowsize1, num_replicates, included)
 
     num_estimated = length(estimated_indices);
     num_ws = length(windowsize1);
@@ -266,9 +273,9 @@ function plot_PII_figure(output_Dir, error_type, model_name, model_display, ...
             SCI_vals = NaN(num_replicates, 1);
             count = 0;
             for r = 1:num_replicates
-                fname = result_file_path(output_Dir, r, windowsize1, model_name, true);
-                if isfile(fname)
-                    [SCI_vals(r), scaleP] = quantdiffReadPII(fname, estimated_indices(p));
+                fname = result_file_path(output_Dir, r, windowsize1);
+                if included(1,r) && isfile(fname)
+                    [SCI_vals(r), scaleP] = quantdiffReadPII(fname, estimated_indices(p), false);
                     isLogP = scaleP == 1;
                     count = count + 1;
                 end
@@ -283,12 +290,14 @@ function plot_PII_figure(output_Dir, error_type, model_name, model_display, ...
                 error_type, params_label{estimated_indices(p)}, windowsize1, count, lb, med, ub);
 
             nexttile;
+            if isempty(valid)
+                title('No eligible intervals');
+                continue
+            end
             boxplot(valid, 'Labels', {sprintf('T=%d', windowsize1)});
             hold on;
-            if ~isempty(valid)
-                plot(1, med, 'o', 'Color', clr, 'MarkerSize', 8, ...
-                    'MarkerFaceColor', clr, 'LineWidth', 2);
-            end
+            plot(1, med, 'o', 'Color', clr, 'MarkerSize', 8, ...
+                'MarkerFaceColor', clr, 'LineWidth', 2);
             if isLogP && ub > 1      % PII = 1: the interval spans one decade (log scale only)
                 yline(1, 'k--', 'LineWidth', 1.2);
             end
@@ -317,9 +326,9 @@ function plot_PII_figure(output_Dir, error_type, model_name, model_display, ...
                 ws = windowsize1(w);
                 count = 0;
                 for r = 1:num_replicates
-                    fname = result_file_path(output_Dir, r, ws, model_name, true);
-                    if isfile(fname)
-                        [SCIss(r, w), scaleP] = quantdiffReadPII(fname, estimated_indices(p));
+                    fname = result_file_path(output_Dir, r, ws);
+                    if included(w,r) && isfile(fname)
+                        [SCIss(r, w), scaleP] = quantdiffReadPII(fname, estimated_indices(p), false);
                         isLogP = scaleP == 1;
                         count = count + 1;
                     end
@@ -385,9 +394,9 @@ end
 %   Blue dashed vertical line at true parameter value
 %   One figure per estimated parameter
 % ============================================================================
-function plot_CI_grid_figure(output_Dir, error_type, model_name, model_display, ...
+function plot_CI_grid_figure(output_Dir, error_type, model_display, ...
         params_label, estimated_indices, true_values, ...
-        windowsize1, num_replicates)
+        windowsize1, num_replicates, included)
 
     num_estimated = length(estimated_indices);
     num_ws = length(windowsize1);
@@ -410,8 +419,8 @@ function plot_CI_grid_figure(output_Dir, error_type, model_name, model_display, 
             UBs = [];
 
             for r = 1:num_replicates
-                fname = result_file_path(output_Dir, r, ws, model_name, true);
-                if isfile(fname)
+                fname = result_file_path(output_Dir, r, ws);
+                if included(w,r) && isfile(fname)
                     S = load(fname, 'paramss');
                     % paramss(1, col_est) is the maximum-likelihood estimate on the
                     % replicate's data (NOT the bootstrap median, which Run_Forecasting_
@@ -471,19 +480,9 @@ function plot_CI_grid_figure(output_Dir, error_type, model_name, model_display, 
     end
 end
 
-function fname = result_file_path(output_Dir, replicate_id, windowsize1, model_name, use_legacy)
+function fname = result_file_path(output_Dir, replicate_id, windowsize1)
     fname = fullfile(output_Dir, ...
         sprintf('results_%s_rep%d.mat', window_file_token(windowsize1), replicate_id));
-
-    if use_legacy && ~isfile(fname)
-        legacy_Dir = fileparts(output_Dir);
-        legacy_name = sprintf('results-replicate-%d-model_name-%s-calibrationperiod-%d.mat', ...
-            replicate_id, model_name, windowsize1);
-        legacy_fname = fullfile(legacy_Dir, legacy_name);
-        if isfile(legacy_fname)
-            fname = legacy_fname;
-        end
-    end
 end
 
 function folder_name = make_analysis_folder_name(model_name, model_display, error_type, windowsize1)

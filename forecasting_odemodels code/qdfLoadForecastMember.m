@@ -1,4 +1,4 @@
-function F = qdfLoadForecastMember(path, member, varargin)
+function [F, status] = qdfLoadForecastMember(path, member, varargin)
 % MATLAB warns for each absent name passed to load. Check the file first,
 % then let each caller validate its required fields after provenance checks.
 available = who('-file',path);
@@ -21,5 +21,6 @@ end
 if isfield(member,'series')
     qdfCheckSavedSeries(path,member.series,available);
 end
+status = qdfCheckBootstrapFile(path,member.config);
 F = rmfield(F,{'forecastConfig','data'});
 end

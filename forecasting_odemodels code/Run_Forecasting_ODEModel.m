@@ -76,7 +76,7 @@ end
 
 numstartpoints=numstartpoints_INP; % Number of initial guesses for optimization procedure using MultiStart
 
-M=M_INP; % number of bootstrap realizations to characterize parameter uncertainty
+M=M_INP; % Requested count. Within each window M is the validated refit count.
 
 
 % <==============================================================================>
@@ -321,6 +321,8 @@ quantilesfs=[];
 
 % Numerical-policy provenance; retained for every rolling window and draw.
 numericalAudit = struct('profile',[], 'originalFits',{{}}, 'bootstrapFits',{{}});
+% Validate the requested count and thresholds before fitting.
+qdfBootstrapStatus(tstart1,M_INP,0,0,0,false,params);
 AICcs=[];
 paramss=[];
 composite12=[];
@@ -389,9 +391,21 @@ for i=tstart1:1:tend1  %rolling window analysis
     end
 
 
-    [P_model1d,residual_model1, fitcurve_model1d, forecastcurve_model1, timevect2, initialguess,fval,~,~,fitDiagnostics_model1d]=fit_model(data1,params0,numstartpoints,DT,model,params,vars,0);
-    numericalAudit.profile = fitDiagnostics_model1d.numericalProfile;
+    auditMembers = cell(1,numel(vars.fit_index));
+    for seriesIdx=1:numel(vars.fit_index)
+        auditMembers{seriesIdx} = qdf_forecast_matname(cadfilename1,model.name,vars,params.fixI0, ...
+            method1,dist1,i,tend1,windowsize1,forecastingperiod,seriesIdx);
+    end
+    [P_model1d,residual_model1,fitcurve_model1d,~,~,initialguess,fval,~,~,fitDiagnostics_model1d,pointAttempts] = ...
+        qdfValidatedFit(data1,params0,numstartpoints,DT,model,params,vars,0,false);
     numericalAudit.originalFits{cc1} = fitDiagnostics_model1d;
+    numericalAudit.originalAttempts{cc1} = pointAttempts;
+    if ~fitDiagnostics_model1d.accepted
+        numericalAudit.bootstrapStatus(cc1) = qdfBootstrapStatus(i,M_INP,0,0,0,false,params);
+        numericalAudit.bootstrapAccepted(cc1,:) = false(1,M_INP);
+        qdfBootstrapAudit(outputDir,auditMembers,numericalAudit,forecastConfig);
+    end
+    numericalAudit.profile = fitDiagnostics_model1d.numericalProfile;
 
     % Optimizer box used for the point fit on the real data (same box the bootstrap refits use,
     % except the data-dependent X0 upper bound). Pinned entries (LB==UB) give PII_box=0 -> ratio NaN.
@@ -540,73 +554,26 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     fprintf('Bootstrapping for tstart = %d\n', i);
 
-    fit_model1=[];
-    forecast_model1=[];
-    forecast_model12=[];
-
-    Phatss_model1=zeros(M,params.num+length(vars.fit_index)+2);
-
-    % Per-draw optimizer box of the bootstrap refits (the X0 upper bound is
-    % data-dependent when params.fixI0==0, so it differs across replicates).
-    LBboot=nan(M,params.num+length(vars.fit_index)+2);
-    UBboot=nan(M,params.num+length(vars.fit_index)+2);
-
-    fvals_model1=zeros(M,1);
-
-    f_model1_sims=[];
-
-    for j=1:M
-
-        f_model1_sim=qdfObservationDraws(fitcurve_model1d,1,dist1_boot,factor1,d,length(vars.fit_index),firstObserved);
-
-        f_model1_sims=[f_model1_sims f_model1_sim];
-
-
-        % Fit model1 to bootstrap data
-        %data1=[timevect1 f_model1_sim];
-
-        % The replicate has its own variable: data1 keeps the OBSERVED calibration
-        % data (it is returned by this function and saved with the results). The
-        % time column is the raw index, as in the fit to the observed data
-        % (fit_model applies DT itself).
-        data1_boot=[data(t_window,1) reshape(f_model1_sim,length(t_window),length(vars.fit_index))];
-
-        varsBoot=vars;
-        varsBoot.window.firstObs=data1_boot(1,2:end);
-
-
-        %params0=initialParams(data1(:,2),flag1);
-        params0=P_model1d;
-
-        [P_model1,residual_model1, fitcurve_model1, forecastcurve_model1, timevect2,initialguess,fval, F1,F2,fitDiagnostics_model1]=fit_model(data1_boot,params0,1,DT,model,params,varsBoot,forecastingperiod);
-        numericalAudit.bootstrapFits{cc1,j} = fitDiagnostics_model1;
-
-        fit_model1=[fit_model1 fitcurve_model1];
-
-        forecast_model1=[forecast_model1 forecastcurve_model1];
-
-        for i2=1:vars.num
-            Ys(i2,j)={F2(:,i2)};
-        end
-
-        if (method1==0 & (dist1_boot==0 | dist1_boot==2)) | (method1==6 & dist1_boot==6)
-
-            forecast_model12=[forecast_model12 qdfObservationDraws(forecastcurve_model1,20,dist1_boot,factor1,0,length(vars.fit_index),firstObserved)];
-
-        else
-
-            forecast_model12=[forecast_model12 qdfObservationDraws(forecastcurve_model1,20,dist1_boot,P_model1(end-1),P_model1(end),length(vars.fit_index),firstObserved)];
-
-        end
-
-        Phatss_model1(j,:)=P_model1;
-
-        LBboot(j,:)=fitDiagnostics_model1.LB(1:size(Phatss_model1,2));
-        UBboot(j,:)=fitDiagnostics_model1.UB(1:size(Phatss_model1,2));
-
-        fvals_model1(j,1)= fval;
-
-    end %end bootstrapping loop
+    [boot,numericalAudit] = qdfBootstrapWindow(data1,P_model1d,fitcurve_model1d,DT, ...
+        model,params,vars,forecastingperiod,method1,dist1_boot,factor1,d,firstObserved, ...
+        M_INP,numericalAudit,cc1);
+    bootstrapStatus = numericalAudit.bootstrapStatus(cc1);
+    bootstrapAccepted = numericalAudit.bootstrapAccepted(cc1,:);
+    qdfBootstrapAudit(outputDir,auditMembers,numericalAudit,forecastConfig);
+    % All summaries, scores, saved trajectories and Monte Carlo errors use
+    % the same accepted subset. Start each new window with M_INP datasets.
+    M = bootstrapStatus.accepted;
+    Phatss_model1 = boot.parameters;
+    fvals_model1 = boot.objectives;
+    LBboot = boot.LB;
+    UBboot = boot.UB;
+    fit_model1 = boot.fitted;
+    f_model1_sims = boot.simulated;
+    forecast_model1 = boot.forecast;
+    forecast_model12 = boot.draws;
+    Ys = boot.states;
+    timevect2 = boot.times;
+    clear boot
 
     % Observed calibration data with the time column scaled by DT (as before);
     % formerly the data columns held the last bootstrap replicate.
@@ -622,7 +589,8 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     fullFilePath = fullfile(outputDir, fileName);
 
-    save(fullFilePath, 'Phatss_model1', 'fvals_model1', 'numericalAudit', 'LBbox', 'UBbox', 'LBboot', 'UBboot', 'noiseLog', '-mat');
+    save(fullFilePath, 'Phatss_model1', 'fvals_model1', 'numericalAudit', 'LBbox', 'UBbox', 'LBboot', 'UBboot', 'noiseLog', ...
+        'forecastConfig','bootstrapStatus','bootstrapAccepted','-mat');
 
     fprintf('Bootstrapping completed for tstart = %d\n', i);
 
@@ -928,6 +896,7 @@ for i=tstart1:1:tend1  %rolling window analysis
             method1,dist1,i,tend1,windowsize1,forecastingperiod,j);
         fullFilePath = fullfile(outputDir, fileName);
         save(fullFilePath, '-mat');
+        qdfClearBootstrapFailure(fullFilePath);
 
 
         currentEnd1 = currentEnd1 + length(data1(:,1));
@@ -1206,7 +1175,10 @@ end
 fileName = strcat('parameters-ODEModel-',cadfilename1,'-model_name-',model.name,'-fixI0-',num2str(params.fixI0),'-method-',num2str(method1),'-dist-',num2str(dist1),'-tstart-',num2str(tstart1),'-tend-',num2str(tend1),'-calibrationperiod-',num2str(windowsize1),'-forecastingperiod-',num2str(forecastingperiod),'.mat');
 fullFilePath = fullfile(outputDir, fileName);
 
-save(fullFilePath, 'param_estims', 'param_bootmedian', 'estimOutsideCI', 'numericalAudit', 'PII_box', 'PII_ratio', 'PII_rangeFrac', 'PII_scale', 'fracLB', 'fracUB', 'boundHitTol', 'MCSE_LB', 'MCSE_UB', 'MCSE_PII', 'B2', '-mat');
+bootstrapStatus = numericalAudit.bootstrapStatus;
+bootstrapAccepted = numericalAudit.bootstrapAccepted;
+save(fullFilePath, 'param_estims', 'param_bootmedian', 'estimOutsideCI', 'numericalAudit', 'PII_box', 'PII_ratio', 'PII_rangeFrac', 'PII_scale', 'fracLB', 'fracUB', 'boundHitTol', 'MCSE_LB', 'MCSE_UB', 'MCSE_PII', 'B2', ...
+    'forecastConfig','bootstrapStatus','bootstrapAccepted','-mat');
 
 % <=============================================================================================>
 % <================= Save csv file with parameters from rolling window analysis ====================================>
@@ -1257,7 +1229,7 @@ for k = 1:nSlot
     mcTable(:, c+3) = MCSE_PII(:,k);  mcNames{c+3} = strcat(labsMC{k}, '_MCSE_PII');
     mcTable(:, c+4) = MCEs(:,k);      mcNames{c+4} = strcat(labsMC{k}, '_SE_bootmean');
 end
-mcTable(:, end-1) = M;   mcNames{end-1} = 'M_bootstrap';
+mcTable(:, end-1) = [bootstrapStatus.accepted]';   mcNames{end-1} = 'M_bootstrap';
 mcTable(:, end)   = B2;  mcNames{end}   = 'B2_resamples';
 
 T = array2table(mcTable);
@@ -1362,10 +1334,9 @@ fileName = strcat('AICc-','model_name-',model.name,'-fixI0-',num2str(params.fixI
 fullFilePath = fullfile(outputDir, fileName);
 writetable(T, fullFilePath);
 
-% Print bootstrap counts only; do not change fitting or retained results.
-requestedBootstrap = M * numel(numericalAudit.originalFits);
-acceptedBootstrap = sum(cellfun(@(d) d.optimizerExitflag > 0 && ...
-    isfinite(d.finalObjective), numericalAudit.bootstrapFits(:)));
+% Summarize the same per-window masks used for the reported estimates.
+requestedBootstrap = sum([bootstrapStatus.requested]);
+acceptedBootstrap = sum([bootstrapStatus.accepted]);
 fprintf('\nRequested bootstrap datasets: %d\n', requestedBootstrap);
 fprintf('Accepted bootstrap datasets: %d\n', acceptedBootstrap);
 fprintf('Unresolved bootstrap datasets: %d\n\n', requestedBootstrap - acceptedBootstrap);

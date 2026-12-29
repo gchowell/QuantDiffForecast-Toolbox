@@ -133,7 +133,7 @@ def _scaled_gradient(fun, q, h):
 
 
 def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecastingperiod,
-              method1, pin=None, rng=None) -> FitResult:
+              method1, pin=None, rng=None, *, expand_budget=False) -> FitResult:
     """Fit the model to one calibration window.
 
     data1    window rows [time, series_1, ..., series_s]
@@ -141,6 +141,9 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
     method1  estimation method (was a global in MATLAB)
     pin      optional vector of the same length; non-NaN entries are held fixed
     rng      numpy Generator for the start points (replaces the global RNG)
+    expand_budget  double the effective per-solve iteration and evaluation
+             limits, including polishing, for a final bootstrap retry. SLSQP
+             exposes only an iteration limit. Does not modify params.
     """
     validate_mapping(vars)
     rng = np.random.default_rng() if rng is None else rng
@@ -205,7 +208,8 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
     scaleObj = bool(params.scaleObjective)
     doPolish = bool(params.polish)
     polishGradTol = float(params.polish_gradient_tol)
-    polishBudget = float(params.polish_budget)
+    budget_factor = 2 if expand_budget else 1
+    polishBudget = budget_factor * float(params.polish_budget)
 
     free = np.where(UB > LB)[0]
     nFree = free.size
@@ -255,45 +259,51 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
     fdStep = float(np.atleast_1d(oo["FiniteDifferenceStepSize"])[0])
 
     algorithm = str(oo.get("Algorithm", "L-BFGS-B"))
-    counter = {"n": 0}
+    # Double *after* applying the usual caps. This increases both a small
+    # user-supplied limit and the effective defaults, with a finite ceiling.
+    maxit = budget_factor * int(min(oo["MaxIterations"], 100 * max(nFree, 1) + 200))
+    maxfun = budget_factor * int(min(oo["MaxFunctionEvaluations"], 400 * (nFree + 1)))
 
     def local_solve(fun, x0):
         """One bounded local minimization in unit coordinates.
 
-        Returns (x, f, exitflag) with fmincon-like flags: 1 = converged,
-        2 = stopped because no further progress was possible (the analogue
-        of fmincon's step-tolerance exit), 0 = iteration/evaluation limit.
+        Returns (x, f, exitflag). Success belongs only to the point returned
+        by a successful solver. A failed run may still supply a better
+        fallback point, but that point is always marked unresolved.
         """
         best = {"x": np.asarray(x0, float).copy(), "f": np.inf}
 
         def tracked(u):
-            counter["n"] += 1
             v = fun(u)
             if v < best["f"]:
                 best["f"], best["x"] = v, np.array(u, float)
             return v
 
-        maxit = int(min(oo["MaxIterations"], 100 * max(nFree, 1) + 200))
-        maxfun = int(min(oo["MaxFunctionEvaluations"], 400 * (nFree + 1)))
         if algorithm.upper() == "SLSQP":
             res = minimize(tracked, x0, method="SLSQP", bounds=[(0.0, 1.0)] * nFree,
                            options={"ftol": oo["FunctionTolerance"], "eps": fdStep,
                                     "maxiter": maxit})
-            status = int(getattr(res, "status", 1))
-            flag = 1 if status == 0 else (2 if status == 8 else 0)
         else:
             res = minimize(tracked, x0, method="L-BFGS-B", bounds=[(0.0, 1.0)] * nFree,
                            options={"ftol": oo["FunctionTolerance"],
                                     "gtol": oo["OptimalityTolerance"], "eps": fdStep,
                                     "maxiter": maxit, "maxfun": maxfun, "maxls": 30})
-            status = int(getattr(res, "status", 1))
-            flag = 1 if status == 0 else (2 if status == 2 else 0)
-        # forward differences evaluate points the line search never accepts;
-        # return the best point actually seen (never worse than res.x)
-        x, fv = (best["x"], best["f"]) if best["f"] <= res.fun else (res.x, float(res.fun))
-        if not np.isfinite(fv):
-            flag = 0
-        return np.clip(x, 0, 1), float(fv), flag
+        # L-BFGS-B status 2 and SLSQP status 8 are unsuccessful terminations.
+        # An unaccepted line-search or finite-difference probe cannot inherit
+        # the status of res.x, even if it had a slightly smaller objective.
+        x, fv = np.asarray(res.x, float), float(res.fun)
+        feasible = np.all((x >= 0) & (x <= 1))
+        if (res.success and res.status == 0 and feasible and
+                np.isfinite(fv) and fv < _T + _FAILGAP):
+            return x, fv, 1
+        # A failed line search can leave res.fun inconsistent with res.x.
+        # Rank the actual terminal iterate. Use a probe only as a fallback
+        # when the terminal iterate itself cannot be evaluated.
+        if feasible:
+            fv = fun(x)
+            if np.isfinite(fv) and fv < _T + _FAILGAP:
+                return x, float(fv), 0
+        return np.clip(best["x"], 0, 1), float(best["f"]), 0
 
     # start points
     nStarts = max(0, int(math.floor(numstartpoints)))
@@ -310,7 +320,7 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
 
     maxAttempts = 3
     attempt = 0
-    flagg = -np.inf
+    flagg = 0
     bestP, bestFval = None, np.inf
     startAgreement = np.nan
     P = z0.copy()
@@ -325,28 +335,24 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
     else:
         def fqs(U):
             return _bound(fq(U) / fscale)
-        while (flagg <= 0 or not np.isfinite(fval)) and attempt < maxAttempts:
+        runs = []
+        while not flagg and attempt < maxAttempts:
             attempt += 1
             if attempt > 1:
                 starts = makeStarts()
                 initialguess = np.vstack([initialguess, starts])
-            runs = []
             for s in toQ(starts):
                 x, fv, fl = local_solve(fqs, s)
                 runs.append((x, _unbound(fv) * fscale, fl))
-            fvs = np.array([r[1] for r in runs])
-            flags = np.array([r[2] for r in runs])
-            ib = int(np.argmin(fvs))
-            P = fromQ(runs[ib][0])
-            fval = fvs[ib]
-            flagg = 1 if flags.any() else 0
-            if np.isfinite(fvs[ib]) and fvs[ib] < bestFval:
-                bestFval = fvs[ib]
-                bestP = P.copy()
-            okRun = (flags > 0) & np.isfinite(fvs)
-            if okRun.any():
-                startAgreement = float(np.sum(okRun & (fvs <= bestFval + 1e-4 * max(1, abs(bestFval))))
-                                       / okRun.sum())
+            # Keep the vector, value and flag together across all attempts.
+            # On an exact tie prefer the actual converged minimizer.
+            bestQ, bestFval, bestFlag = min(runs, key=lambda run: (run[1], -run[2]))
+            if np.isfinite(bestFval):
+                bestP = fromQ(bestQ)
+                P, fval, flagg = bestP, bestFval, bestFlag
+        successful = np.array([fv for _, fv, fl in runs if fl and np.isfinite(fv)])
+        if successful.size:
+            startAgreement = float(np.mean(successful <= bestFval + 1e-4 * max(1, abs(bestFval))))
 
     if flagg > 0 and not np.isfinite(fval):
         flagg = 0
@@ -378,11 +384,10 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
             qc, fc2, flc = local_solve(fqsNew, toQ(P)[0])
             fc2 = _unbound(fc2) * fscaleNew
             rescale["exitflag"] = flc
-            if np.isfinite(fc2) and fc2 < fval:
+            if np.isfinite(fc2) and (fc2 < fval or (fc2 == fval and flc > 0 and not converged)):
+                rescale["improved"] = fc2 < fval
                 P, fval = fromQ(qc), fc2
-                rescale["improved"] = True
-                if flc > 0:
-                    converged = True
+                converged = flc > 0
             rescale["objectiveAfter"] = fval
         except Exception:
             pass
@@ -415,7 +420,7 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
                 res = minimize(fpol, qP, method="Nelder-Mead",
                                options={"xatol": 1e-8, "fatol": 1e-8, "maxfev": budget,
                                         "maxiter": budget})
-                polishExitflag = 1 if res.success else 0
+                polishExitflag = int(res.success and res.status == 0 and np.isfinite(res.fun))
                 qfRaw = np.asarray(res.x, dtype=float)
                 feasible = bool(np.all(qfRaw >= 0) and np.all(qfRaw <= 1))
                 qTry = np.clip(qfRaw, 0, 1)
@@ -425,8 +430,9 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
                     qP, P, fval = qTry, fromQ(qTry), fTry
                     polishImproved = True
                     converged = (polishExitflag == 1) and feasible
-                elif polishExitflag == 1 and feasible:
-                    converged = converged or flagg > 0
+                elif polishExitflag == 1 and feasible and fTry == fval and not converged:
+                    # Only a successfully returned point can resolve a tie.
+                    qP, P, converged = qTry, fromQ(qTry), True
                 if converged or not improvedNow:
                     break
             except Exception:
@@ -435,10 +441,10 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
             try:
                 qc, fc2, flc = local_solve(fqs_final, qP)
                 fc2 = _unbound(fc2) * fscale
+                confirmExitflag = flc
                 if flc > 0 and np.isfinite(fc2) and fc2 <= fval + 1e-9 * max(1, abs(fval)):
-                    qP, P, fval = qc, fromQ(qc), min(fc2, fval)
+                    qP, P, fval = qc, fromQ(qc), fc2
                     converged = True
-                    confirmExitflag = flc
             except Exception:
                 pass
 
@@ -455,7 +461,8 @@ def fit_model(data1, params0, numstartpoints, DT, model, params, vars, forecasti
         "finalObjective": fval, "objectiveDifference": fval - optimizerFval,
         "parameters": P.copy(), "initialConditions": IC.copy(), "calibrationTimes": timevect,
         "numberOfObservations": ydata.size, "method": method1, "zeroReplacement": 0.0,
-        "optimizerExitflag": flagg, "optimizationAttempts": attempt,
+        "optimizerExitflag": int(converged), "optimizationAttempts": attempt,
+        "expandedBudget": bool(expand_budget),
         "LB": LB.copy(), "UB": UB.copy(), "multistartExitflag": multistartExitflag,
         "polishExitflag": polishExitflag, "polishImproved": polishImproved,
         "polishSkipped": polishSkipped, "polishGradientTol": polishGradTol,

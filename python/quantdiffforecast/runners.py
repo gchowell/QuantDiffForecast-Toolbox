@@ -8,8 +8,9 @@ forecasting runner with a zero horizon), so here they share one engine,
   for each window start i = tstart1 .. tend1
     1. fit the observed calibration rows (MultiStart, numstartpoints)
     2. AICc, and the noise model of the bootstrap (dist1 / factor1)
-    3. B parametric-bootstrap datasets -> refit each one (1 start point)
+    3. B parametric-bootstrap datasets -> refit each one, retry unresolved fits
        -> forecast curve per refit + 20 noisy draws per refit
+       Only validated fits enter parameter intervals, trajectories and scoring.
     4. scores (MAE, MSE, 95% PI coverage, WIS, per-lead scores, baseline)
     5. parameter intervals, PII / bound-hit / Monte Carlo diagnostics
   then write the same CSV files as MATLAB (plus .npz instead of .mat).
@@ -39,6 +40,8 @@ import numpy as np
 import pandas as pd
 
 from .baseline import baseline_forecast
+from .bootstrap import (DRAWS_PER_FIT, check_policy, check_saved_bootstrap, enforce,
+                        failure_path, validated_fit, window_audit)
 from .config import (Options, QuantDiffForecastError, check_initial_states, check_negative_data,
                      load_data, make_window, series_metadata, series_tag, validate_options)
 from .core import aicc_count_adjustment, effective_n, get_aicc, get_nparams
@@ -137,6 +140,7 @@ class WindowResult:
     series: list = field(default_factory=list)
     Ys: Optional[list] = None          # per state: (len(timevect2) x B) bootstrap states
     pii: dict = field(default_factory=dict)
+    bootstrap_audit: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -153,6 +157,11 @@ class RunResult:
     output_dir: str
     accepted_bootstrap: int = 0
     requested_bootstrap: int = 0
+
+    @property
+    def bootstrap_diagnostics(self):
+        """One row per window, with counts before and after retrying the same datasets."""
+        return pd.DataFrame([w.bootstrap_audit["summary"] for w in self.windows])
 
     # MATLAB-style accessors -------------------------------------------------
     @property
@@ -183,13 +192,8 @@ def _boot_fit(data1_boot, P0, model, params, vars, horizon, method1, seed):
     vars = copy(vars)
     vars.window = copy(vars.window)
     vars.window.firstObs = data1_boot[0, 1:].copy()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        r = fit_model(data1_boot, P0, 1, DT, model, params, vars, horizon, method1, rng=rng)
-    dg = r.diagnostics
-    keep = {k: dg[k] for k in ("optimizerExitflag", "finalObjective", "converged", "LB", "UB",
-                                "startAgreement", "scaledGradientInfNorm")}
-    return r.P, r.fitcurve, r.forecastcurve, r.F2, r.fval, keep, r.timevect2
+    return validated_fit(fit_model, data1_boot, P0, 1, DT, model, params, vars,
+                         horizon, method1, rng)
 
 
 def _parallel_map(func, tasks, n_jobs):
@@ -213,7 +217,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
     method1 = opts.method1
     dist1 = opts.effective_dist1()
     d = 1.0
-    M = int(opts.B)
+    check_policy(params, opts.B)
+    requested_per_window = int(opts.B)
     nfit = len(vars.fit_index)
     caddisease, datatype = opts.caddisease, opts.datatype
     cad = opts.cadfilename_txt()
@@ -289,8 +294,13 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
         if verbose:
             print(f"[{caller}] window {i}: fitting rows {i}-{i + windowsize1 - 1} "
                   f"(method {method1}, {opts.numstartpoints} start points)")
-        fit = fit_model(data1, params0, opts.numstartpoints, DT, model, params, vars, 0, method1,
-                        rng=rng)
+        audit_paths = [os.path.join(outdir, forecast_member_name(opts, j, i, tend1, windowsize1,
+                                                                     forecastingperiod))
+                       for j in range(nfit)] if save else []
+        fit, original_attempts = validated_fit(fit_model, data1, params0, opts.numstartpoints,
+                                               DT, model, params, vars, 0, method1, rng)
+        if fit is None:
+            enforce(window_audit(i, requested_per_window, original_attempts, [], params), audit_paths)
         P_hat, fval, fitcurve_hat = fit.P, fit.fval, fit.fitcurve
         LBbox, UBbox = fit.diagnostics["LB"], fit.diagnostics["UB"]
 
@@ -355,47 +365,63 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
 
         # ---- parametric bootstrap -----------------------------------------
         if verbose:
-            print(f"[{caller}] window {i}: bootstrapping {M} datasets"
+            print(f"[{caller}] window {i}: bootstrapping {requested_per_window} datasets"
                   + (f" on {n_jobs} workers" if n_jobs not in (None, 1) else ""))
-        tasks = []
-        for j in range(M):
-            sim = observation_draws(fitcurve_hat, 1, dist1_boot, factor1, d, rng, nfit,
-                                    first_observed)[:, 0]
-            data1_boot = np.column_stack([data[rows, 0],
-                                          sim.reshape(windowsize1, nfit, order="F")])
+        tasks, indices = [], []
+        attempts = [None] * requested_per_window
+        for j in range(requested_per_window):
+            try:
+                sim = observation_draws(fitcurve_hat, 1, dist1_boot, factor1, d, rng, nfit,
+                                        first_observed)[:, 0]
+                if not np.isrealobj(sim) or not np.isfinite(sim).all():
+                    raise ValueError("nonfinite simulation")
+                data1_boot = np.column_stack([data[rows, 0],
+                                              sim.reshape(windowsize1, nfit, order="F")])
+            except (ValueError, ArithmeticError, RuntimeError) as exc:
+                attempts[j] = [dict(accepted=False, reason=f"simulation: {exc}", starts=0)]
+                continue
+            indices.append(j)
             tasks.append((data1_boot, P_hat.copy(), model, params, vars, forecastingperiod,
                           method1, int(rng.integers(2 ** 63 - 1))))
         outs = _parallel_map(_boot_fit, tasks, n_jobs)
-
-        Phatss = np.zeros((M, nz))
-        fvals = np.zeros(M)
-        LBboot = np.full((M, nz), np.nan)
-        UBboot = np.full((M, nz), np.nan)
-        fit_model1, forecast_model1, forecast_model12, F2s, boot_diag = [], [], [], [], []
-        timevect2 = None
-        for j, (Pj, fc, fcast, F2, fv, dg, tv2) in enumerate(outs):
-            Phatss[j] = Pj
-            fvals[j] = fv
-            LBboot[j], UBboot[j] = dg["LB"][:nz], dg["UB"][:nz]
-            fit_model1.append(fc)
-            forecast_model1.append(fcast)
-            F2s.append(F2)
-            boot_diag.append(dg)
-            timevect2 = tv2
+        valid, forecast_model12, unresolved_data = [], [], {}
+        for j, task, (refit, history) in zip(indices, tasks, outs):
+            attempts[j] = history
+            if refit is None:
+                unresolved_data[j + 1] = task[0][:, 1:].tolist()
+                continue
             if (method1 == 0 and dist1_boot in (0, 2)) or (method1 == 6 and dist1_boot == 6):
                 scale, power = factor1, 0
             else:
-                scale, power = Pj[-2], Pj[-1]
-            forecast_model12.append(observation_draws(fcast, 20, dist1_boot, scale, power, rng,
-                                                      nfit, first_observed))
-            if dg["optimizerExitflag"] > 0 and np.isfinite(dg["finalObjective"]):
-                accepted += 1
-        fit_model1 = np.column_stack(fit_model1)
-        forecast_model1 = np.column_stack(forecast_model1)
+                scale, power = refit.P[-2], refit.P[-1]
+            try:
+                draws = observation_draws(refit.forecastcurve, DRAWS_PER_FIT, dist1_boot, scale,
+                                          power, rng, nfit, first_observed)
+                if (draws.shape != (refit.forecastcurve.size, DRAWS_PER_FIT) or
+                        not np.isrealobj(draws) or not np.all(np.isfinite(draws))):
+                    raise ValueError("invalid predictive draws")
+            except (ValueError, ArithmeticError, RuntimeError) as exc:
+                history[-1].update(accepted=False, reason=f"prediction: {exc}")
+                unresolved_data[j + 1] = task[0][:, 1:].tolist()
+                continue
+            valid.append(refit)
+            forecast_model12.append(draws)
+        audit = window_audit(i, requested_per_window, original_attempts, attempts, params)
+        audit["unresolvedData"] = unresolved_data
+        enforce(audit, audit_paths)
+        M = len(valid)
+        accepted += M
+        # Keep every array in the same order as the true entries of the mask.
+        Phatss = np.stack([r.P for r in valid])
+        fvals = np.array([r.fval for r in valid])
+        LBboot = np.stack([r.diagnostics["LB"] for r in valid])
+        UBboot = np.stack([r.diagnostics["UB"] for r in valid])
+        timevect2 = valid[0].timevect2
+        fit_model1 = np.column_stack([r.fitcurve for r in valid])
+        forecast_model1 = np.column_stack([r.forecastcurve for r in valid])
         forecast_model12 = np.hstack(forecast_model12)
-        Ys = [np.column_stack([F[:, s] for F in F2s]) for s in range(vars.num)]
-
-        data1 = np.column_stack([timevect1, datac])          # observed, time scaled by DT
+        Ys = [np.column_stack([r.F2[:, s] for r in valid]) for s in range(vars.num)]
+        data1 = np.column_stack([timevect1, datac])
         datalatest = data[i0:, :]
 
         if save:
@@ -403,6 +429,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                 os.path.join(outdir, f"bootstraps-ODEModel-{cad}-model_name-{model.name}-fixI0-"
                              f"{params.fixI0}-method-{method1}-dist-{dist1}-tstart-{i}-tend-{tend1}"
                              f"-calibrationperiod-{windowsize1}-forecastingperiod-{forecastingperiod}.npz"),
+                bootstrapAudit=json.dumps(audit, allow_nan=False),
+                bootstrapAccepted=audit["bootstrapAccepted"],
                 Phatss_model1=Phatss, fvals_model1=fvals, LBbox=LBbox, UBbox=UBbox,
                 LBboot=LBboot, UBboot=UBboot, noiseLog=np.array(noiseLog, dtype=float),
                 conditionBootstrapOnFirst=bool(condition_first))
@@ -467,11 +495,16 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                     MSEFSS=perf["MSEF"][-1:, 1] if perf["MSEF"].size else np.zeros(0),
                     PIFSS=perf["PIF"][-1:, 1] if perf["PIF"].size else np.zeros(0),
                     WISFSS=WISFS[-1:, 1] if WISFS.size else np.zeros(0),
-                    P_model1d=P_hat, Phatss_model1=Phatss,
-                    meta=json.dumps({"forecast_config": saved_config, "model": model.name, "options": opts.name, "method1": method1,
+                    P_model1d=P_hat, Phatss_model1=Phatss, bootstrapAccepted=audit["bootstrapAccepted"],
+                    meta=json.dumps({"bootstrapStatus": audit["summary"],
+                                     "forecast_config": saved_config, "model": model.name, "options": opts.name, "method1": method1,
                                      "dist1": dist1, **series_metadata(vars, j),
                                      "conditionBootstrapOnFirst": bool(condition_first),
                                      "caddisease": caddisease, "datatype": datatype}))
+                # Clear a previous failure only after new valid data were written.
+                marker = failure_path(audit_paths[j])
+                if os.path.exists(marker):
+                    os.remove(marker)
             series.append(SeriesResult(
                 fit_index=int(vars.fit_index[j]), data1=d1, datalatest=dl, fit1=fit1,
                 forecast1=forecast1, forecast2=forecast2, timevect1=timevect1, timevect2=timevect2,
@@ -504,7 +537,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
         windows.append(WindowResult(
             tstart=i, P=P_hat, fval=fval, Phatss=Phatss, fvals=fvals, param_estims=param_estims,
             param_bootmedian=bootmed, composite=comp, AICc=(AICc, part1, part2, kpar), noise=noise,
-            fit_diagnostics=fit.diagnostics, series=series, Ys=Ys,
+            fit_diagnostics=fit.diagnostics, series=series, Ys=Ys, bootstrap_audit=audit,
             pii={"SCI": PIIv, "PII_rangeFrac": rangeFrac, "PII_scale": scale, "PII_box": PIIbox,
                  "PII_ratio": ratio, "fracLB": fracLB, "fracUB": fracUB, "MCSE_LB": mcLB,
                  "MCSE_UB": mcUB, "MCSE_PII": mcPII, "MCEs": MCEs, "LBbox": LBbox,
@@ -514,6 +547,9 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                             f"[{q025[k]:.4g}, {q975[k]:.4g}]"
                             for k in range(params.num) if params.fixed[k] == 0)
             print(f"[{caller}] window {i}: {lab}; AICc = {AICc:.2f}")
+            summary = audit["summary"]
+            print(f"[{caller}] {summary['status']}: {M}/{requested_per_window} refits accepted, "
+                  f"{summary['recovered']} recovered, {summary['predictiveDraws']} predictive draws.")
 
     # ---------------- tables over windows ------------------------------------
     labels_triplets, colnames = [], []
@@ -567,7 +603,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             row = [w.tstart]
             for k in range(nslot):
                 row += [w.pii["MCSE_LB"][k], w.pii["MCSE_UB"][k], w.pii["MCSE_PII"][k], w.pii["MCEs"][k]]
-            mc_rows.append(row + [M, 500])
+            mc_rows.append(row + [len(w.Phatss), 500])
         pd.DataFrame(mc_rows, columns=mc_cols).to_csv(os.path.join(outdir, "MCSEs-rollingwindow" + sfx),
                                                       index=False)
         if vars.num > 1:
@@ -583,6 +619,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             os.path.join(outdir, f"parameters-ODEModel-{cad}-model_name-{model.name}-fixI0-"
                          f"{params.fixI0}-method-{method1}-dist-{dist1}-tstart-{tstart1}-tend-{tend1}"
                          f"-calibrationperiod-{windowsize1}-forecastingperiod-{forecastingperiod}.npz"),
+            bootstrapStatus=json.dumps([w.bootstrap_audit["summary"] for w in windows]),
             param_estims=np.stack([w.param_estims for w in windows], axis=2),
             param_bootmedian=np.column_stack([w.param_bootmedian for w in windows]),
             estimOutsideCI=np.vstack([w.pii["estimOutsideCI"] for w in windows]),
@@ -603,7 +640,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
                                          f"-horizon-{forecastingperiod}-{caddisease}-{datatype}.csv"),
                             index=False)
 
-    requested = M * len(windows)
+    requested = requested_per_window * len(windows)
     if verbose:
         print(f"\nRequested bootstrap datasets: {requested}\nAccepted bootstrap datasets: {accepted}\n"
               f"Unresolved bootstrap datasets: {requested - accepted}\n")
@@ -628,6 +665,9 @@ def run_forecasting(opts: Options, tstart1=None, tend1=None, windowsize1=None,
     Arguments left as None take the value in ``opts``. ``seed`` replaces
     MATLAB's ``rng(seed, 'twister')`` call before the run; ``n_jobs`` runs the
     bootstrap refits in parallel (joblib). ``plot`` overrides printscreen1.
+    Use result.bootstrap_diagnostics for per-window counts and status.
+    Only validated refits contribute to inference. Below bootstrapMinAcceptance
+    the window raises BootstrapFailure, with diagnostic details in .audit.
     """
     return _run_windows(opts,
                         opts.tstart1 if tstart1 is None else tstart1,
@@ -651,9 +691,12 @@ def run_fit(opts: Options, tstart1=None, tend1=None, windowsize1=None, *, seed=N
 
 
 def load_forecast(path):
-    """Load a saved Forecast-ODEModel-*.npz file into a dict."""
+    """Load a forecast only if it carries a complete, usable bootstrap audit."""
+    if os.path.exists(failure_path(path)):
+        raise QuantDiffForecastError(f"Latest attempt for {path} failed. Regenerate before reuse.")
     with np.load(path, allow_pickle=False) as z:
         out = {k: z[k] for k in z.files}
     if "meta" in out:
         out["meta"] = json.loads(str(out["meta"]))
+    check_saved_bootstrap(out, path)
     return out

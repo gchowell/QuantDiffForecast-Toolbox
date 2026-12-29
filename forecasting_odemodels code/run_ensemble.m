@@ -99,6 +99,7 @@ needVars = {'forecast2', 'AICcs', 'MAECSS', 'MSECSS', 'PICSS', 'WISCSS', 'MAEFSS
 
 [members,selection] = qdfForecastMembers(optionsHandles,fitIdx,basePath);
 R.series = selection;
+R.bootstrapStatus = cell(nW,K);
 fitIdx = R.series.position;
 for w = 1:nW
     windowsize1 = calibrationperiods1(w);
@@ -117,7 +118,7 @@ for w = 1:nW
                 'Run Run_Forecasting_ODEModel(%s, %d, %d, %d, %d) first.'], k, modelNames{k}, windowsize1, fpath, ...
                 func2str(optionsHandles{k}), tstart1, tend1, windowsize1, forecastingperiod1);
         end
-        S{k} = qdfLoadForecastMember(fpath,member,needVars{:},'forecast1');                  % named variables only: no workspace dump
+        [S{k},R.bootstrapStatus{w,k}] = qdfLoadForecastMember(fpath,member,needVars{:},'forecast1');                  % named variables only: no workspace dump
         missing = needVars(~isfield(S{k}, needVars));
         if ~isempty(missing)
             error('run_ensemble:vars', '%s lacks variables %s (written by an older runner?).', fname, strjoin(missing, ', '));

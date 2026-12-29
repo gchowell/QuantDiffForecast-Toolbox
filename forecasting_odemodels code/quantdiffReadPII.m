@@ -1,4 +1,4 @@
-function [headline, scale, pii, rangeFrac] = quantdiffReadPII(resultFile, slots)
+function [headline, scale, pii, rangeFrac] = quantdiffReadPII(resultFile, slots, report)
 %QUANTDIFFREADPII  Identifiability measures of one results_W<W>_rep<r>.mat file.
 %
 %   [headline, scale, pii, rangeFrac] = quantdiffReadPII(resultFile, slots)
@@ -14,7 +14,7 @@ function [headline, scale, pii, rangeFrac] = quantdiffReadPII(resultFile, slots)
 %   headline   pii where scale == 1, rangeFrac where scale == 0
 %
 %   Files written by the current runners carry PII_rangeFrac and PII_scale.
-%   For older files both are rebuilt from the saved interval (paramss) and
+%   If missing in an audited file, rebuild both from the interval (paramss) and
 %   optimizer box (LBbox, UBbox) when those are present; otherwise rangeFrac is
 %   NaN and the log scale is assumed, which reproduces the former behaviour
 %   except that Inf and complex values become NaN.
@@ -23,6 +23,9 @@ function [headline, scale, pii, rangeFrac] = quantdiffReadPII(resultFile, slots)
 % < Author: Gerardo Chowell  ==================================================>
 % <============================================================================>
 
+% Direct calls must pass the same reuse checks as summaries and figures.
+if nargin < 3, report = true; end
+qdfCheckBootstrapFile(resultFile,[],report);
 slots = slots(:)';
 info = whos('-file', resultFile);
 names = {info.name};

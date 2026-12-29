@@ -113,6 +113,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     used_windows = np.zeros(nW, dtype=int)
     ORIGIN = np.full(nW, np.nan)
     files = [[None] * K for _ in range(nW)]
+    statuses = [[None] * K for _ in range(nW)]
     expected = [forecast_config(o, load_data(o)) for o in options_list]
     for w in range(nW):
         tstart, W = int(windows[w, 0]), int(windows[w, 1])
@@ -132,6 +133,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
                     "Run run_forecasting first, or call this function with run=True.")
             F = _load_member(fpath, expected[k], o.vars, fit_index)
             files[w][k] = os.path.basename(fpath)
+            statuses[w][k] = F["meta"]["bootstrapStatus"]
             nCalib = F["data1"].shape[0]
             obs = F["datalatest"][:, [0, fit_index + 1]]
             calib = F["data1"][:, [0, fit_index + 1]]
@@ -205,6 +207,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
         summary[["coverage50", "coverage95"]] = np.nan
     R = {"perHorizon": per, "byHorizon": byH, "summary": summary, "windows": windows,
          "horizon": horizon, "aggregate": aggregate, "baseline": baseline, "files": files,
+         "bootstrapStatus": statuses,
          "series": series_metadata(options_list[0].vars, fit_index)}
     if save:
         outdir = options_list[0].outdir()
@@ -358,6 +361,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
          "performanceC_ens": np.full((nW, 4), np.nan), "performanceF_ens": np.full((nW, 4), np.nan),
          "performanceF_ens_byhorizon": [None] * nW, "WIS_baselines": np.full((nW, 2), np.nan),
          "relWIS_ens": np.full((nW, 2), np.nan), "relWIS_models": np.full((nW, K, 2), np.nan),
+         "bootstrapStatus": [[None] * K for _ in range(nW)],
          "forecast": [None] * nW}
     expected = [forecast_config(o, load_data(o)) for o in options_list]
     for wi, W in enumerate(cps):
@@ -369,6 +373,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
                                         f"({model_names[k]}), window {W} not found:\n  {fpath}\n"
                                         "Run run_forecasting for it first.")
             F = _load_member(fpath, expected[k], options_list[k].vars, fit_index)
+            R["bootstrapStatus"][wi][k] = F["meta"]["bootstrapStatus"]
             S.append(F)
             curves.append(np.maximum(F["forecast2"], 0))
             AICc[k] = F["AICcs"][-1, 1]

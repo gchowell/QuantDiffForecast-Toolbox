@@ -14,7 +14,9 @@ function Run_PracticalIdentifiability_ODEModel(options_pass,windowsize1_pass,fac
 %   together with the noise model actually used, noiseTruth, in
 %   input/<cadfilename1>-windowsize-<W>-replicate-<r>-noise.mat, and
 %   (iii) fit/forecast it with Run_Forecasting_ODEModel2, which stores one
-%   results_W<W>_rep<r>.mat per replicate in output_dir.
+%   results_W<W>_rep<r>.mat per accepted replicate in output_dir. If a
+%   bootstrap fails, the corresponding BootstrapAudit-results_*.mat marks
+%   it for exclusion. Independent replicates can still be completed.
 %
 %   Two calling modes produce identical files:
 %     loop mode     : replicates1 = N, replicate_id = []  -> replicates 1..N serially
@@ -210,7 +212,17 @@ for j=replicate_list
     save(noiseFilePath, 'noiseTruth', 'windowsize1', 'replicate', 'seed', '-mat');
 
     % Model fit and forecast; Run_Forecasting_ODEModel2 saves results_W<W>_rep<j>.mat
-    Run_Forecasting_ODEModel2(options,1,1,windowsize1,forecastingperiod,j,output_dir_pass);
+    try
+        Run_Forecasting_ODEModel2(options,1,1,windowsize1,forecastingperiod,j,output_dir_pass);
+    catch err
+        % Only a rejection with a saved audit is local to one replicate.
+        % Propagate configuration, filesystem and other unexpected errors.
+        if ~strcmp(err.identifier,'QuantDiffForecast:BootstrapFailed')
+            rethrow(err)
+        end
+        warning('QuantDiffForecast:BootstrapExcluded', ...
+            'W=%d, replicate %d excluded. %s',windowsize1,j,err.message);
+    end
 
 end % replicates
 

@@ -237,6 +237,9 @@ composite12=[];
 param_bootmedian=[];
 estimOutsideCI=[];
 
+% Validate each saved window against the caller's options before loading its workspace.
+plotMember.config = qdfForecastConfig(model,params,vars,method1,dist1,numstartpoints,M_INP);
+plotMember.data = data;
 cc1=1;
 
 for i=tstart1:1:tend1  %rolling window analysis
@@ -248,7 +251,8 @@ for i=tstart1:1:tend1  %rolling window analysis
     fileName = qdf_forecast_matname(cadfilename1,model.name,vars,params.fixI0, ...
         method1,dist1,i,tend1,windowsize1,0,x);
     fullFilePath = fullfile(outputDir, fileName);
-    qdfCheckSavedSeries(fullFilePath,forecastSeries);
+    plotMember.series = forecastSeries;
+    qdfLoadForecastMember(fullFilePath,plotMember);
     % Keep this script's own estimate accumulators: the saved runner workspace loaded
     % here contains the same variables (as they were when it was saved) and would
     % overwrite earlier windows, e.g. with bootstrap medians from runs before Nov 2026.
@@ -308,13 +312,17 @@ for i=tstart1:1:tend1  %rolling window analysis
         fileName = qdf_forecast_matname(cadfilename1,model.name,vars,params.fixI0, ...
             method1,dist1,i,tend1,windowsize1,0,j);
         fullFilePath = fullfile(outputDir, fileName);
-        qdfCheckSavedSeries(fullFilePath,forecastSeries);
+        if j > 1
+            plotMember.series = forecastSeries;
+            qdfLoadForecastMember(fullFilePath,plotMember);
+        end
         % Keep this script's own estimate accumulators: the saved runner workspace loaded
         % here contains the same variables (as they were when it was saved) and would
         % overwrite earlier windows, e.g. with bootstrap medians from runs before Nov 2026.
         keepEstimates = {param_estims, paramss, composite12, param_bootmedian, estimOutsideCI};
         clear forecast1
         load(fullFilePath, '-mat');
+        M = size(Phatss_model1,1);  % effective count for this window's Monte Carlo errors
         [param_estims, paramss, composite12, param_bootmedian, estimOutsideCI] = keepEstimates{:};
 
 
@@ -765,7 +773,10 @@ fullFilePath = fullfile(outputDir, fileName);
 if isfile(fullFilePath)
     save(fullFilePath, 'param_estims', 'param_bootmedian', 'estimOutsideCI', '-append');
 else
-    save(fullFilePath, 'param_estims', 'param_bootmedian', 'estimOutsideCI', '-mat');
+    bootstrapStatus = numericalAudit.bootstrapStatus;
+    bootstrapAccepted = numericalAudit.bootstrapAccepted;
+    save(fullFilePath,'param_estims','param_bootmedian','estimOutsideCI', ...
+        'forecastConfig','bootstrapStatus','bootstrapAccepted','numericalAudit','-mat');
 end
 
 
@@ -918,7 +929,8 @@ switch dist1
 end
 
 disp(['  - Number of Initial Guesses (MultiStart): ', num2str(numstartpoints)]);
-disp(['  - Number of Bootstrap Realizations: ', num2str(M)]);
+fprintf('  - Accepted bootstrap refits per window: %s (requested %d each)\n', ...
+    mat2str([numericalAudit.bootstrapStatus.accepted]), M_INP);
 disp('<============================================================================>');
 
 % Display ODE Model Information

@@ -121,6 +121,7 @@ R.files = cell(nW, K);
 
 [members,selection] = qdfForecastMembers(optionsHandles,fitIdx,basePath);
 R.series = selection;
+R.bootstrapStatus = cell(nW,K);
 fitIdx = R.series.position;
 for w = 1:nW
     tstart = windows(w, 1); W = windows(w, 2);
@@ -149,7 +150,7 @@ for w = 1:nW
                  'Run  Run_Forecasting_ODEModel(@%s, %d, %d, %d, %d)  first, or call this function with ''Run'', true.'], ...
                 labels{k}, tstart, tstart + W - 1, horizon, fpath, func2str(optionsHandles{k}), tstart, tend(w), W, horizon);
         end
-        F = qdfLoadForecastMember(fpath,member,'forecast2','datalatest','data1');
+        [F,R.bootstrapStatus{w,k}] = qdfLoadForecastMember(fpath,member,'forecast2','datalatest','data1');
         if ~all(isfield(F, {'forecast2', 'datalatest', 'data1'}))
             error('quantdiffCompareForecasts:vars', '%s lacks forecast2, datalatest or data1 (written by an older runner?).', fname);
         end

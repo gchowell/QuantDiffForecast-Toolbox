@@ -78,6 +78,9 @@ class Params:
     PIIscale: Optional[Sequence[float]] = None
     conditionBootstrapOnFirst: bool = False  # conditional inference with estimated initial states
 
+    bootstrapMinAcceptance: float = 0.95  # withhold inference below this fraction
+    bootstrapReviewThreshold: float = 0.99  # mark smaller usable samples provisional
+
     def __post_init__(self):
         self.label = list(self.label)
         self.LB = np.atleast_1d(np.asarray(self.LB, dtype=float)).copy()

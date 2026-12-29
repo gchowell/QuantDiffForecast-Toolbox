@@ -75,8 +75,31 @@ save(file,'forecastSeries','forecastConfig','data','forecast2','-mat');
 mustFail(readSlice,'seriesMismatch');
 forecastSeries = b; %#ok<NASGU>
 save(file,'forecastSeries','forecastConfig','data','forecast2','-mat');
+mustFail(readSlice,'UnverifiedBootstrap');
+bootstrapStatus = qdfBootstrapStatus(1,20,19,1,0,true);
+bootstrapAccepted = [true(1,18) false true];
+save(file,'bootstrapStatus','bootstrapAccepted','-append','-mat');
+mustFail(readSlice,'UnverifiedBootstrap');  % extra or missing columns
+forecast2 = repmat(S(:,3),1,bootstrapStatus.predictiveDraws);
+save(file,'forecast2','-append','-mat');
+[F,checked] = qdfLoadForecastMember(file,member,'forecast2');
+assert(isequal(F.forecast2,forecast2) && strcmp(checked.status,'REVIEW'));
+bootstrapAccepted(19) = true;
+save(file,'bootstrapAccepted','-append','-mat');
+mustFail(readSlice,'UnverifiedBootstrap');  % mismatched mask
+bootstrapStatus = qdfBootstrapStatus(1,20,20,0,0,true);
+forecast2 = repmat(S(:,3),1,bootstrapStatus.predictiveDraws);
+save(file,'bootstrapStatus','forecast2','-append','-mat');
 F = readSlice();
-assert(isequal(F.forecast2,S(:,3)));
+assert(isequal(F.forecast2,forecast2));
+% A subsequent failure must block reuse of a previously issued file.
+bootstrapStatus = qdfBootstrapStatus(1,20,18,2,0,true);
+failed = fullfile(work,regexprep(name(v,2),'^Forecast-','BootstrapAudit-'));
+save(failed,'bootstrapStatus','-mat');
+mustFail(readSlice,'BootstrapFailed');
+delete(failed);
+save(file,'bootstrapStatus','-append','-mat');
+mustFail(readSlice,'BootstrapFailed');
 % Use the first member's state and flag when tagging outputs, even when
 % just the second member has multiple responses. Input names stay unchanged.
 data = data(:,1:2);
@@ -93,6 +116,7 @@ end
 function varargout = exampleOptions()
 [varargout{1:15}] = options_forecast_SEIR_flu1918_dist1_3;
 varargout{1} = 'example';
+varargout{6} = 20;
 varargout{7}.name = 'M';
 varargout{9}.fit_index = [5 3];
 varargout{9}.fit_diff = [1 0];

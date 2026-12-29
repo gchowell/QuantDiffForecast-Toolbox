@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from .bootstrap import BootstrapFailure, valid_summary
 from .config import Options, default_input_dir, validate_options
 from .core import initial_conditions, solve_ode
 from .noise import observation_draws
@@ -104,18 +105,29 @@ def run_practical_identifiability(opts: Options, windowsize1=None, factor1=None,
         with open(os.path.join(input_dir, fname.replace(".txt", "-noise.json")), "w") as fh:
             json.dump({"noiseTruth": noiseTruth, "windowsize1": W, "replicate": r, "seed": r}, fh)
         o = opts.copy(cadfilename1=fname, output_dir=out_dir, input_dir=input_dir)
-        res = _run_windows(o, 1, 1, W, opts.forecastingperiod, bool(opts.getperformance),
-                           "Run_PracticalIdentifiability_ODEModel", rng=rng, n_jobs=n_jobs,
-                           verbose=False, plot=False, save=False)
-        w = res.windows[0]
-        rec = {"W": W, "replicate": r, "P": w.P, "param_estims": w.param_estims,
-               "param_bootmedian": w.param_bootmedian, "converged": bool(w.fit_diagnostics["converged"]),
-               "noiseTruth": noiseTruth, **{k: w.pii[k] for k in
-                                            ("SCI", "PII_rangeFrac", "PII_scale", "fracLB", "fracUB",
-                                             "MCSE_PII")}}
-        np.savez_compressed(os.path.join(out_dir, f"results_W{W}_rep{r}.npz"),
-                            **{k: np.asarray(val) for k, val in rec.items() if k != "noiseTruth"},
-                            noiseTruth=json.dumps(noiseTruth))
+        try:
+            res = _run_windows(o, 1, 1, W, opts.forecastingperiod, bool(opts.getperformance),
+                               "Run_PracticalIdentifiability_ODEModel", rng=rng, n_jobs=n_jobs,
+                               verbose=False, plot=False, save=False)
+        except BootstrapFailure as exc:
+            # Keep the failed replicate and its audit, never stale inference.
+            warnings.warn(f"Replicate {r}: {exc}")
+            audit = exc.audit
+            rec = {"converged": False}
+        else:
+            w = res.windows[0]
+            audit = w.bootstrap_audit
+            rec = {"P": w.P, "param_estims": w.param_estims,
+                   "param_bootmedian": w.param_bootmedian, "converged": True,
+                   **{k: w.pii[k] for k in ("SCI", "PII_rangeFrac", "PII_scale", "fracLB",
+                                             "fracUB", "MCSE_PII")}}
+        rec.update(W=W, replicate=r, noiseTruth=noiseTruth, bootstrapAudit=audit)
+        stem = f"results_W{W}_rep{r}"
+        pd.DataFrame([audit["summary"]]).to_csv(
+            os.path.join(out_dir, "bootstrap-diagnostics-" + stem + "_t1.csv"), index=False)
+        np.savez_compressed(os.path.join(out_dir, stem + ".npz"),
+                            **{k: json.dumps(v, allow_nan=False) if isinstance(v, dict) else v
+                               for k, v in rec.items()})
         results.append(rec)
         if verbose:
             print(f"[practical identifiability] W = {W}, replicate {r}: done")
@@ -137,10 +149,29 @@ def summarize_identifiability(output_dir, windowsizes, num_replicates, estimated
             if os.path.isfile(path):
                 with np.load(path) as z:
                     recs.append({k: z[k] for k in z.files})
-        ok = [rec for rec in recs if bool(rec["converged"])]
+        ok, statuses = [], []
+        for rec in recs:
+            try:
+                if not bool(rec["converged"]):
+                    continue
+                audit = json.loads(str(rec["bootstrapAudit"]))
+                s = audit["summary"]
+                if not valid_summary(s, audit["bootstrapAccepted"]):
+                    continue
+            except (KeyError, ValueError, TypeError):
+                continue
+            ok.append(rec)
+            statuses.append(s)
+        if len(ok) < len(recs):
+            warnings.warn(f"W = {W}: excluded {len(recs) - len(ok)} failed or unverified replicates.")
+
         for slot, truth, lab in zip(estimated_indices, true_values, labels):
             row = {"windowsize": int(W), "parameter": lab, "truth": truth, "files": len(recs),
-                   "converged": len(ok)}
+                   "converged": len(ok), "bootstrap_excluded": len(recs) - len(ok),
+                   "bootstrap_review": sum(s["status"] == "REVIEW" for s in statuses),
+                   "bootstrap_warning": sum(s["status"] == "PASS WITH WARNING" for s in statuses),
+                   "bootstrap_accepted": sum(s["accepted"] for s in statuses),
+                   "bootstrap_requested": sum(s["requested"] for s in statuses)}
             if ok:
                 mle = np.array([rec["param_estims"][slot, 0] for rec in ok])
                 lo = np.array([rec["param_estims"][slot, 1] for rec in ok])
