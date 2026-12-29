@@ -36,6 +36,7 @@ from quantdiffforecast.examples import options_forecast_SEIR_flu1918_dist1_3
 opts = options_forecast_SEIR_flu1918_dist1_3()
 res = q.run_forecasting(opts, 1, 1, 17, 10, seed=1, n_jobs=-1)
 
+print(res.bootstrap_diagnostics)             # one row per calibration window
 s = res.windows[0].series[0]
 print(s.forecast_table.iloc[17:27])            # held-out days: data, median, LB, UB
 print(s.scores_by_horizon.iloc[-1])            # day 10 alone
@@ -51,7 +52,15 @@ rng(1, 'twister');
 Run_Forecasting_ODEModel(forecastOptions, 1, 1, 17, 10);
 ```
 
-CSV files with the MATLAB file names (one exception is listed in section 5), `.npz` files (in place of `.mat`) and PNG figures are written to `output/` in the folder you run from, as in MATLAB. The three example datasets are installed with the package and found by name; your own data files go in `input/` in the folder you run from, or in any folder you pass as `input_dir=`. The quick start (300 bootstrap refits, 6,000 predictive draws) takes about 40 seconds on two CPU cores and 75 seconds on one. Five runnable scripts are in `demos/`, including a template for your own model and data and a comparison with a MATLAB run.
+By default, the runner writes CSV tables, NumPy archives (`.npz`) and PNG figures to `output/` under the working directory. The package includes three example datasets. Place your own data in `input/` or pass `input_dir=` to your options. The five scripts in `demos/` include a custom model template and a MATLAB comparison.
+
+### Bootstrap diagnostics in v2.4.0
+
+The quick start requests 300 bootstrap datasets. A refit that fails the numerical checks gets up to two retries on the same observations. The runner excludes unresolved refits from inference. Each accepted refit contributes 20 predictive draws when the window is released, for a total of 6,000 if all 300 pass.
+
+Read `res.bootstrap_diagnostics` or the saved `bootstrap-diagnostics-*.csv`. Full acceptance gives `PASS`. The defaults give `PASS WITH WARNING` from 99% to below 100% and `REVIEW` from 95% to below 99%. Treat results flagged for review as provisional. Below 95%, or if the original fit remains unresolved, the runner withholds inference and raises `quantdiffforecast.bootstrap.BootstrapFailure`. Its `audit` attribute records the failure.
+
+Choose thresholds before fitting with `opts.params.bootstrapMinAcceptance` and `opts.params.bootstrapReviewThreshold`. See [bootstrap safeguards](../README.md#bootstrap-safeguards) for the acceptance rules and the 1918 example.
 
 ![Ten-day forecast from the first 17 observations of the 1918 San Francisco influenza series](docs/images/forecast.png)
 
@@ -228,9 +237,9 @@ It prints PASS or FAIL for 21 comparisons in three groups:
 
 - **Random streams differ.** Point estimates, objective values and AICc are deterministic and are expected to match to optimizer and ODE-solver tolerance (group B in section 4). Bootstrap intervals and scores match to Monte Carlo error.
 - **File names.** One CSV name differs: the parameter-histogram file drops the backslash of a TeX label, so MATLAB's `\beta-histogram-rollingwindow-*.csv` is `beta-histogram-rollingwindow-*.csv` in Python.
-- **Local optimizer.** L-BFGS-B replaces fmincon's SQP (section 2). Exit flags are mapped to fmincon's convention: 1 converged, 2 stopped on no further progress, 0 limit reached.
+- **Local optimizer.** Python uses L-BFGS-B by default. The returned vector has `optimizerExitflag = 1` when converged and `0` otherwise. A failed solver termination cannot establish convergence. The runner checks parameter bounds, the objective, trajectories and predictive draws separately.
 - **Parallelism** is over bootstrap refits (`n_jobs`), not over the start points of one fit. `params.useParallel` is accepted and ignored.
-- **`numericalAudit`** (the per-refit optimizer record saved in MATLAB's `.mat` files) is reduced to the accepted/unresolved bootstrap counts and the point fit's diagnostics (`res.windows[i].fit_diagnostics`).
+- **Bootstrap audit.** In a returned result, `res.windows[i].bootstrap_audit` contains the summary, original fit attempts, bootstrap attempts and acceptance mask. Use `res.windows[i].fit_diagnostics` for the original fit. The saved `bootstraps-ODEModel-*.npz` files store the audit as JSON under `bootstrapAudit`.
 - **Profile likelihood**: the `simulate` option (synthetic-data experiment inside the profiler) is not ported; use `run_simulate` to create the data first.
 - **`summarize_identifiability`** reports the recovery columns of the MATLAB summary but does not check the noise sidecar files.
 - **Not ported:** the figure scripts `make_readme_figures`, `plot_PL_1918_examples` and `plotPracticalIdentifiabilityResults` (their computations are available through the functions above), the profile-likelihood option sets B, E and F (C is included as a pattern), the option sets `options_fit_SEIR1`, `options_fit_SEIR_flu1918` and `options_forecast_SEIR_flu1918`, `GetAdjustedFontSize` and `initialParams` (unused). The standalone Windows/Mac executables were removed from the repository in version 2.1.0.
@@ -245,4 +254,4 @@ Distributed under CC0 1.0 Universal, like the MATLAB toolbox.
 
 ### Reusing saved forecasts
 
-Give configurations with different fixed parameters, bounds, observation mappings or bootstrap settings distinct `opts.model.name` values. Separate display labels affect the printed table only. Comparison and ensemble readers check the fitting configuration and the numeric input file, including the outcome rows stored for scoring. They report a mismatch or missing configuration record before scoring. For 2.3.1, regenerate earlier forecast files with `run_forecasting` in a clean output directory. Readers now check the configuration version and the selected series, state and flag. The comparison seed controls newly generated runs and simulated baselines. A verified saved member retains its original draws.
+Give configurations with different fixed parameters, bounds, observation mappings or bootstrap settings distinct `opts.model.name` values. Separate display labels affect the printed table only. Comparison and ensemble readers check the fitting configuration and the numeric input file, including the outcome rows stored for scoring. They report a mismatch or missing configuration record before scoring. For v2.4.0, use `run_forecasting` in a clean output directory to regenerate earlier forecasts. Comparisons and ensembles require configuration version 3, a valid bootstrap audit and a matching series, state and flag. A `BootstrapAudit-*.json` failure record blocks reuse of the earlier forecast until a successful rerun replaces it. The comparison seed controls newly generated runs and simulated baselines. A verified saved member retains its original draws.

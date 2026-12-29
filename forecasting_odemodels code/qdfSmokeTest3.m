@@ -92,11 +92,19 @@ for t = tests(:)'
                 hasGrid = any(strncmp({pdfs.name}, 'CI_grid_param_', 14));
                 hasPII  = any(~strncmp({pdfs.name}, 'CI_grid_param_', 14));
                 csv = fullfile(folder, 'recovery_summary.csv');
-                nCols = 0;
+                % Check the recovery fields by name so additional columns stay compatible.
+                need = {'W', 'parameter', 'truth', 'files', 'converged', 'bias_MLE', ...
+                        'relbias_MLE', 'bias_bootmedian', 'RMSE_MLE', 'coverage95', ...
+                        'coverage_MCSE', 'median_PII', 'median_MCSE_PII', 'frac_bound_hits', ...
+                        'n_PII_undefined', 'median_rangeFrac', 'PII_scale', 'bootstrap_excluded', ...
+                        'bootstrap_review', 'bootstrap_warning', 'bootstrap_accepted', 'bootstrap_requested'};
+                cols = {};
                 if isfile(csv)
-                    T = readtable(csv);  nCols = width(T);
+                    T = readtable(csv);
+                    cols = T.Properties.VariableNames;
                 end
-                ok = nRes == 2 && hasGrid && hasPII && nCols == 17;
+                nCols = numel(cols);
+                ok = nRes == 2 && hasGrid && hasPII && all(ismember(need, cols));
                 detail = sprintf('folder %s: %d result files, %d PDF figures (%s), recovery_summary.csv with %d columns; y-axis labels: %s', ...
                     d(1).name, nRes, numel(pdfs), strjoin({pdfs.name}, ', '), nCols, labels);
 
