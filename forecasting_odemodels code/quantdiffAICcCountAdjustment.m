@@ -4,7 +4,10 @@ function [adj, info] = quantdiffAICcCountAdjustment(method1, ydata, nSeries, fix
 keep = qdfInformativeRows(numel(ydata), nSeries, fixI0);
 adj = 0;
 if any(method1 == [1 3 4 5])
-    adj = sum(gammaln(max(double(ydata(keep)),0) + 1));
+    if any(~isfinite(ydata(:))) || any(ydata(:)<0) || any(ydata(keep)~=floor(ydata(keep)))
+        error('QuantDiffForecast:InvalidCount','Invalid count for AICc.');
+    end
+    adj = sum(gammaln(double(ydata(keep)) + 1));
 end
 info = struct('logFactorialTerm',adj,'firstPointTerm',0,'nInformative',nnz(keep));
 end

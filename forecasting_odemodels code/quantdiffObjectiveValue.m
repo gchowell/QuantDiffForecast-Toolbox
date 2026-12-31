@@ -1,4 +1,4 @@
-function [objfunction, scoringCurve] = quantdiffObjectiveValue(fitcurve, observations, method1, alpha, d, nSeries, fixI0)
+function [objfunction, scoringCurve] = quantdiffObjectiveValue(fitcurve, observations, method1, alpha, d, nSeries, fixI0, checked)
 %QUANTDIFFOBJECTIVEVALUE Score a supplied curve without another ODE solve.
 % Omit data-only likelihood constants. A zero count mean is a point mass
 % at zero. An impossible observation returns Inf for scalar searches and
@@ -13,6 +13,10 @@ if ~isvector(fitcurve) || ~isvector(observations) || ...
 end
 yfit = fitcurve(:);
 ydata = observations(:);
+if nargin < 8, checked = false; end
+if ~checked && any(method1 == [1 3 4 5]) && any(ydata < 0)
+    error('QuantDiffForecast:InvalidScoreInput','Count observations must be nonnegative.');
+end
 if nargin >= 7 && fixI0
     keep = qdfInformativeRows(numel(ydata), nSeries, true);
     yfit = yfit(keep);
@@ -22,8 +26,11 @@ if nargout > 1
     scoringCurve = yfit;
 end
 if any(method1 == [1 3 4 5])
-    if any(yfit < 0) || any(ydata < 0)
-        error('QuantDiffForecast:InvalidScoreInput','Count means and observations must be nonnegative.');
+    if any(yfit < 0)
+        error('QuantDiffForecast:InvalidScoreInput','Count means must be nonnegative.');
+    end
+    if ~checked && any(ydata ~= floor(ydata))
+        error('QuantDiffForecast:InvalidCount','Expected integer observations.');
     end
     if method1 ~= 1
         if ~isscalar(alpha) || ~isreal(alpha) || ~isfinite(alpha) || alpha < 0

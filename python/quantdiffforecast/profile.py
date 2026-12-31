@@ -394,7 +394,8 @@ def run_profile_likelihood(opts: Options, tstart1=None, windowsize1=None, *, see
     data = load_data(opts)
     if tstart1 + windowsize1 - 1 > data.shape[0]:
         raise QuantDiffForecastError("Calibration window exceeds the available rows.")
-    check_negative_data(method1, data, range(tstart1, tstart1 + windowsize1), "ProfileLikelihood")
+    check_negative_data(method1, data, range(tstart1, tstart1 + windowsize1), "ProfileLikelihood",
+                        fix_initial=params.fixI0)
     i0 = tstart1 - 1
     datac = data[i0:i0 + windowsize1, 1:]
     data1 = data[i0:i0 + windowsize1, :]
@@ -405,7 +406,7 @@ def run_profile_likelihood(opts: Options, tstart1=None, windowsize1=None, *, see
     nEff, _ = effective_n(datac.size, nfit, params.fixI0)
     params0 = np.concatenate([params.initial, I0 if params.fixI0 else vars.initial[vars.fit_index],
                               [1, 1]])
-    if get_nparams(method1, dist1, int(np.sum(params.fixed == 0)),
+    if get_nparams(method1, dist1, int(np.count_nonzero(params.free_model)),
                    nfit * (params.fixI0 == 0)) >= nEff:
         raise QuantDiffForecastError("Number of estimated parameters must be smaller than the "
                                      "number of informative data points.")
@@ -434,7 +435,7 @@ def run_profile_likelihood(opts: Options, tstart1=None, windowsize1=None, *, see
         Phat, fmin, dg, refitVar, refConv = _reference_fit(data1, params0, opts.numstartpoints, o,
                                                            fa, devfun, datac)
         LBz, UBz = dg["LB"][:nz], dg["UB"][:nz]
-        fixedz = np.concatenate([params.fixed == 1, np.zeros(nfit + 2, bool)])
+        fixedz = np.concatenate([~params.free_model, np.zeros(nfit + 2, bool)])
         if params.fixI0:
             fixedz[params.num:params.num + nfit] = True
         fixedz |= LBz == UBz

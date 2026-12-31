@@ -5,7 +5,7 @@ function PL = Run_ProfileLikelihood_ODEModel(options_pass, tstart1_pass, windows
 %   PL = Run_ProfileLikelihood_ODEModel(@options_fit_SEIR_flu1918_dist1_3, 1, 17, ...
 %            struct('numstartpoints', 3, 'alpha', 0.05))
 %
-%   For every estimated unknown (model parameters with params.fixed == 0 and, when
+%   For every estimated unknown (model parameters free to vary and, when
 %   params.fixI0 == 0, the initial values X0 of the fitted states) the function
 %   walks outward from the maximum-likelihood estimate with a curvature-adapted
 %   step (Raue et al., Bioinformatics 2009), re-optimizes all remaining quantities
@@ -339,9 +339,11 @@ end
 
 t_window = tstart1:(tstart1 + windowsize1 - 1);
 
-% Count likelihoods (method1 = 1, 3, 4, 5) cannot fit negative observations: stop
-% now, before any fitting, and list the offending rows of the calibration window.
-quantdiffCheckNegativeData(method1, data, t_window, mfilename);
+% A noiseless profile uses model expectations, not sampled observations.
+profileMeans = simulated && strcmpi(simInfo.noise,'none');
+if ~profileMeans
+    quantdiffCheckNegativeData(method1, data, t_window, mfilename, params.fixI0);
+end
 
 datac    = data(t_window, 2:end);
 data1    = [data(t_window, 1) datac];
@@ -352,6 +354,7 @@ n        = numel(datac);
 % warning when a window that starts after row 1 would restart the unfitted states.
 vars.window = struct('tstart', tstart1, 'rows', t_window, 'time0', DT * data(tstart1, 1), ...
     'firstObs', datac(1, :), 'priorCum', sum(data(1:tstart1-1, 2:end), 1));
+if profileMeans, vars.window.profileMeans = true; end
 quantdiffCheckInitialStates(vars, tstart1, mfilename);
 % Sample size of the profiled-scale deviance (methods 0 and 6) and of the
 % parameter-count check: the fixed first point of each series (params.fixI0 = 1)
@@ -364,7 +367,7 @@ else
     params0 = [params.initial vars.initial(vars.fit_index) 1 1];
 end
 
-numparams = get_nparams(method1, dist1, sum(params.fixed == 0), length(vars.fit_index) .* (params.fixI0 == 0));
+numparams = get_nparams(method1, dist1, nnz(qdfFreeModelParams(params)), length(vars.fit_index) .* (params.fixI0 == 0));
 if numparams >= nEff
     error('Number of estimated parameters (%d) must be smaller than the number of informative data points (%d of %d; fixed first points are not counted).', numparams, nEff, n);
 end
@@ -411,7 +414,7 @@ restoreWarn = onCleanup(@() warning(warnState)); %#ok<NASGU>
 
 LBz = diagHat.LB(1:nz);
 UBz = diagHat.UB(1:nz);
-fixedz = [params.fixed(:)' == 1, false(1, nfit + 2)];
+fixedz = [~qdfFreeModelParams(params), false(1, nfit + 2)];
 if params.fixI0, fixedz(params.num + (1:nfit)) = true; end
 fixedz = fixedz | (LBz == UBz);
 

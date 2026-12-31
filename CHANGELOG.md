@@ -4,6 +4,27 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v2.5.0 (2026-12-31)
+
+### Fixed
+
+- The fitting, forecasting and profile runners now count a model parameter only when its fixed flag is off and its upper bound exceeds its lower bound. Equal bounds and an explicit fixed flag give the same AICc and residual degrees of freedom. The correction also affects dispersion estimates and bootstrap uncertainty. An estimated parameter that reaches a bound still counts.
+- A missing baseline interval no longer drops valid absolute model scores. Comparison summaries report the model and paired sample sizes separately. Relative WIS divides the mean model WIS on paired targets by the mean baseline WIS on those same targets. It is undefined without pairs or when the mean baseline WIS is zero.
+- Poisson and negative-binomial fits require finite nonnegative integers on informative calibration rows and known forecast targets. A fixed first state may be fractional. Pending targets may be NaN. Least squares and absolute-deviation fits retain continuous observations.
+
+### Upgrading
+
+- Refit models with equal bounds on parameters marked free, including their bootstrap runs. Regenerate affected forecasts before comparisons or ensembling. The readers detect the old counting convention for these configurations. Other valid v2.4.0 forecasts retain their existing configuration format.
+- Regenerate comparison summaries from saved forecasts to get the new counts and paired scores. Review any rejected observations against the source data. The toolbox leaves those observations unchanged.
+- The initial-state bounds, bootstrap retry schedule and acceptance thresholds remain unchanged.
+
+### Validation
+
+- MATLAB passed all 4 revision tests and 14 regression functions, including 10/10 forecast-score checks and 10/10 initial-condition checks. The controlled bootstrap test produced all four expected outcomes, including zero released draws for a failed window.
+- All 22 MATLAB smoke tests passed (8/8, 10/10 and 4/4) in 163.97 seconds. The weakly identified SEIR model and the Spain COVID-19 example each completed 20 of 20 bootstrap refits.
+- The [1918 influenza forecast](README.md#check-the-1918-influenza-example) passed in MATLAB. The original fit converged (β = 0.7721, α = 1.693). All 300 refits passed on the first attempt, with zero unresolved. The check verified 300 model trajectories and 6,000 predictive draws over 27 days.
+- Python passed 193/193 tests, including 24 new regression tests. GNU Octave passed 19/19 test functions. See the [validation guide](docs/validation-2.5.0.md) for commands and numerical results.
+
 ## v2.4.0 (2026-12-29)
 
 MATLAB and Python now exclude unresolved bootstrap fits from inference. Rerunning an analysis can change estimates, intervals and forecast scores.

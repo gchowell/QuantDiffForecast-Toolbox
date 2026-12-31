@@ -180,7 +180,8 @@ end
 % <====== Check that the number of estimated parameters is smaller than the number of data points= ===========>
 % <===========================================================================================================>
 
-numparams=get_nparams(method1,dist1,sum(params.fixed==0),length(vars.fit_index).*(params.fixI0==0));
+freeModel = qdfFreeModelParams(params);
+numparams=get_nparams(method1,dist1,nnz(freeModel),length(vars.fit_index).*(params.fixI0==0));
 
 numparams
 windowsize1*length(vars.fit_index)
@@ -634,7 +635,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     % Fixed parameters have no bootstrap spread: they get no panel (and no
     % histogram CSV). Panels are laid out up to four per row so titles do not collide.
-    freeIdx = find(params.fixed==0);
+    freeIdx = find(freeModel);
     nCols = max(1, min(4, numel(freeIdx))); nRows = max(1, ceil(numel(freeIdx)/nCols));
 
     if printscreen1 && ~isempty(freeIdx)
@@ -648,7 +649,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     for j=1:params.num
 
-        if printscreen1 && params.fixed(j)==0
+        if printscreen1 && freeModel(j)
             nexttile(find(freeIdx==j))
             hist(Phatss_model1(:,j))
             hold on
@@ -682,18 +683,18 @@ for i=tstart1:1:tend1  %rolling window analysis
         params1=[params1 param_estims(j,1,cc1)  param_estims(j,2,cc1) param_estims(j,3,cc1) ];
 
         if isempty(params.label)
-            if printscreen1 && params.fixed(j)==0, xlabel(strcat('param(',num2str(j),')')), end
+            if printscreen1 && freeModel(j), xlabel(strcat('param(',num2str(j),')')), end
             cad1=strcat('param(',num2str(j),')=',num2str(param_estims(j,1,cc1),2),' (95% CI:',num2str(param_estims(j,2,cc1) ,2),',',num2str(param_estims(j,3,cc1) ,2),')');
 
             paramslabels1(1+(j-1)*3:j*3)={strcat('param(',num2str(j),')'), strcat('param(',num2str(j),')_95%CI LB'), strcat('param(',num2str(j),')_95%CI UB')};
         else
-            if printscreen1 && params.fixed(j)==0, xlabel(params.label(j)), end
+            if printscreen1 && freeModel(j), xlabel(params.label(j)), end
             cad1=strcat(cell2mat(params.label(j)),'=',num2str(param_estims(j,1,cc1),2),' (95% CI:',num2str(param_estims(j,2,cc1) ,2),',',num2str(param_estims(j,3,cc1) ,2),')');
 
             paramslabels1(1+(j-1)*3:j*3)={cell2mat(params.label(j)), strcat(cell2mat(params.label(j)),'_95%CI LB'), strcat(cell2mat(params.label(j)),'_95%CI UB')};
         end
 
-        if printscreen1 && params.fixed(j)==0
+        if printscreen1 && freeModel(j)
             ylabel('Frequency')
 
             k1 = strfind(cad1, ' (95% CI:'); if ~isempty(k1) && cad1(end) == ')', title({cad1(1:k1(1)-1), ['95% CI: ' strrep(cad1(k1(1)+9:end-1), ',', ', ')]}), else, title(cad1), end   % two-line title: estimate over its interval, so adjacent panels do not overlap

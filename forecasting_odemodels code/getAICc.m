@@ -9,31 +9,9 @@ function [AICc,part1,part2,numparams]=getAICc(method1,dist1,params_num,fixI0,fva
 if nargin < 7 || isempty(fvalAdjust)
     fvalAdjust = 0;
 end
-  
-numparams=params_num;
-    
-numparams=numparams+fixI0;
-    
 
-if method1==0 % Least squares: the Gaussian likelihood behind the AICc formula below
-               % estimates the variance (SSE/n), so it counts as one parameter whatever
-               % dist1 the bootstrap uses (0, 1 or 2). dist1 only sets the bootstrap noise.
-
-    numparams=numparams+1;
-
-elseif method1==3 | method1==4 %Neg. Binomial requires one more parameter (alpha)
-
-    numparams=numparams+1;
-
-elseif method1==5
-
-    numparams=numparams+2;  % Neg. Binomial requires 2 more parameters (alpha,d)
-
-elseif method1==6  % Laplace distribution -- one parameter for scale
-
-    numparams=numparams+1;
-
-end
+% Share the count with the calibration-window size check.
+numparams = get_nparams(method1, dist1, params_num, fixI0);
 
 % The small-sample correction 2k(k+1)/(n-k-1) is only defined for n - k - 1 > 0,
 % i.e. at most n - 2 estimated quantities. Fail clearly instead of returning an

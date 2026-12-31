@@ -20,8 +20,16 @@ To work on the code, or to run the tests and demos, install from a clone instead
 git clone https://github.com/gchowell/QuantDiffForecast-Toolbox.git
 cd QuantDiffForecast-Toolbox/python
 pip install -e ".[test]"
-python -m pytest -q         # 127 checks
+python -m pytest -q
 ```
+
+## Changes in 2.5.0
+
+- A model parameter is estimated when its `fixed` entry is zero and `UB > LB`. The same rule applies to AICc, bootstrap residual degrees of freedom and profile checks. If a free parameter reaches a bound it still counts. Inspect `opts.params.free_model` for the current model mask.
+- For count methods 1, 3, 4 and 5, supply finite nonnegative integers on informative rows and known targets. An observation used only as a fixed initial state can be a nonnegative fraction. A pending outcome can be `np.nan`. Model means and continuous methods retain fractional values.
+- In `compare_forecasts`, `summary` counts the model targets in `nTargetsModel` (also `nTargets`) and the subset paired with the baseline in `nTargetsBaseline`. The corresponding `byHorizon` counts are `nWindowsModel` (also `nWindows`) and `nWindowsBaseline`. The `WIS` column uses all common model targets. `relWIS` divides `WIS_paired` by `WIS_baseline` on the paired subset. It is undefined without pairs or when the baseline mean is zero.
+
+See [regression checks](../docs/validation-2.5.0.md) for command lines and expected results.
 
 ## Scoring incomplete forecasts
 
@@ -254,4 +262,4 @@ Distributed under CC0 1.0 Universal, like the MATLAB toolbox.
 
 ### Reusing saved forecasts
 
-Give configurations with different fixed parameters, bounds, observation mappings or bootstrap settings distinct `opts.model.name` values. Separate display labels affect the printed table only. Comparison and ensemble readers check the fitting configuration and the numeric input file, including the outcome rows stored for scoring. They report a mismatch or missing configuration record before scoring. For v2.4.0, use `run_forecasting` in a clean output directory to regenerate earlier forecasts. Comparisons and ensembles require configuration version 3, a valid bootstrap audit and a matching series, state and flag. A `BootstrapAudit-*.json` failure record blocks reuse of the earlier forecast until a successful rerun replaces it. The comparison seed controls newly generated runs and simulated baselines. A verified saved member retains its original draws.
+Give configurations with different fixed parameters, bounds, observation mappings or bootstrap settings distinct `opts.model.name` values. Separate display labels affect the printed table only. Comparison and ensemble readers check the fitting configuration and the numeric input file, including the outcome rows stored for scoring. They report a mismatch or missing configuration record before scoring. Regenerate pre-2.4.0 forecasts and any 2.4.0 fit or forecast with an equal-bound parameter marked free. Other verified 2.4.0 forecasts can be rescored with `compare_forecasts`. Comparisons and ensembles require configuration version 3, a valid bootstrap audit and a matching series, state and flag. A `BootstrapAudit-*.json` failure record blocks reuse of the earlier forecast until a successful rerun replaces it. The comparison seed controls newly generated runs and simulated baselines. A verified saved member retains its original draws.

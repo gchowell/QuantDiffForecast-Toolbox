@@ -87,10 +87,9 @@ parts = strsplit(model_name, '-PII');
 model_display  = parts{1};         % short name for titles (EXP, GGM, SIR, SEIR, ...)
 
 params_label   = params_INP.label;
-params_fixed   = params_INP.fixed;
 params_initial = params_INP.initial;
 
-estimated_indices = find(params_fixed == 0);
+estimated_indices = find(qdfFreeModelParams(params_INP));
 true_values       = params_initial(estimated_indices);
 
 % paramss (saved by Run_Forecasting_ODEModel2) holds 3 columns per slot in the

@@ -123,6 +123,8 @@ for w = 1:nW
         if ~isempty(missing)
             error('run_ensemble:vars', '%s lacks variables %s (written by an older runner?).', fname, strjoin(missing, ', '));
         end
+        quantdiffCheckNegativeData(member.method, S{k}.datalatest, 1:size(S{k}.data1,1), ...
+            mfilename, params_INP.fixI0, forecastingperiod1, tstart1-1);
         curves{k} = max(S{k}.forecast2, 0);                % the per-variable slice saved with this file (forecast_model12 stacks ALL fitted variables)
         AICc(k) = S{k}.AICcs(end, 2);                      % AICcs accumulates over rolling windows; the last row is this window's
         WISC(k) = S{k}.WISCSS(end);

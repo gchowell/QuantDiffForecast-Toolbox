@@ -20,7 +20,7 @@ import numpy as np
 from scipy.integrate import odeint
 from scipy.special import gammaln
 
-from .config import QuantDiffForecastError, validate_mapping
+from .config import QuantDiffForecastError, check_negative_data, validate_mapping
 
 # ---------------------------------------------------------------------------
 # ODE tolerances (quantdiffODEOptions): RelTol 1e-6, AbsTol 1e-8, NonNegative.
@@ -183,17 +183,25 @@ def objective_value(fitcurve, observations, method1, alpha, d, n_series=1, fix_i
     A zero count mean is a point mass at zero. Return +Inf for impossible
     data so an optimizer can discard that trial. Never perturb a residual.
     """
+    return _objective_value(fitcurve, observations, method1, alpha, d, n_series, fix_initial, False)
+
+
+def _objective_value(fitcurve, observations, method1, alpha, d, n_series, fix_initial, checked):
     yfit = np.asarray(fitcurve, dtype=float).ravel()
     ydata = np.asarray(observations, dtype=float).ravel()
     if yfit.size == 0 or yfit.size != ydata.size or not (
             np.all(np.isfinite(yfit)) and np.all(np.isfinite(ydata))):
         raise QuantDiffForecastError("QuantDiffForecast:InvalidScoreInput")
+    if not checked and method1 in (1, 3, 4, 5) and np.any(ydata < 0):
+        raise QuantDiffForecastError("QuantDiffForecast:InvalidScoreInput - negative observation")
     if fix_initial:
         keep = _informative_rows(ydata.size, n_series, True)
         yfit, ydata = yfit[keep], ydata[keep]
     if method1 in (1, 3, 4, 5):
-        if np.any(yfit < 0) or np.any(ydata < 0):
+        if np.any(yfit < 0):
             raise QuantDiffForecastError("QuantDiffForecast:InvalidScoreInput")
+        if not checked and np.any(ydata != np.floor(ydata)):
+            raise QuantDiffForecastError("QuantDiffForecast:InvalidCount - expected integer observations")
         if method1 != 1 and (not np.isfinite(alpha) or alpha < 0):
             raise QuantDiffForecastError("QuantDiffForecast:InvalidDispersion")
         zero = yfit == 0
@@ -272,6 +280,10 @@ class ObjectiveContext:
     def __post_init__(self):
         # A single fit evaluates this fixed mapping many times.
         validate_mapping(self.vars)
+        if self.method1 in (1, 3, 4, 5):
+            values = np.asarray(self.ydata).reshape(-1, len(self.vars.fit_index), order="F")
+            check_negative_data(self.method1, np.column_stack((self.timevect, values)),
+                                range(1, len(values) + 1), "fit_model", fix_initial=self.params.fixI0)
 
     def evaluate(self, z):
         """Strict evaluation: returns (objective, fitcurve, states, IC); raises
@@ -283,8 +295,8 @@ class ObjectiveContext:
         IC = initial_conditions(z, self.params, self.vars)
         states = solve_ode(self.model.fc, self.timevect, IC, z, self.params.extra0)
         fitcurve = _extract_curve(states, self.vars)
-        obj = objective_value(fitcurve, self.ydata, self.method1, alpha, d,
-                              nfit, self.params.fixI0)
+        obj = _objective_value(fitcurve, self.ydata, self.method1, alpha, d,
+                               nfit, self.params.fixI0, True)
         if not np.isfinite(obj):
             raise QuantDiffForecastError("QuantDiffForecast:InvalidObjective - impossible count at zero mean.")
         return obj, fitcurve, states, IC
@@ -346,4 +358,6 @@ def aicc_count_adjustment(method1, ydata, nSeries, fixI0, alpha=1.0, d=1.0):
         return 0.0
     y = np.asarray(ydata, dtype=float).ravel()
     keep = _informative_rows(y.size, nSeries, fixI0)
-    return float(np.sum(gammaln(np.maximum(y[keep], 0) + 1)))
+    if not np.isfinite(y).all() or np.any(y < 0) or np.any(y[keep] != np.floor(y[keep])):
+        raise QuantDiffForecastError("QuantDiffForecast:InvalidCount - invalid count for AICc")
+    return float(np.sum(gammaln(y[keep] + 1)))

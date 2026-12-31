@@ -40,6 +40,10 @@ def forecast_config(opts, data):
                     initialFcn=_callback_key(opts.vars.initialFcn), method=opts.method1,
                     noise=opts.effective_dist1(), starts=opts.numstartpoints, bootstrap=opts.B,
                     solver=ode_profile(), data=data)
+    # Old fits overcounted equal-bound parameters marked free. Invalidate
+    # just those saved members, leaving unaffected v2.4 configurations usable.
+    if any((flag == 0) and not free for flag, free in zip(opts.params.fixed, opts.params.free_model)):
+        settings["free_model"] = opts.params.free_model
     # Save separate digests so a mismatch identifies the changed input.
     return {"version": 3, **{key: value_hash(value) for key, value in settings.items()}}
 

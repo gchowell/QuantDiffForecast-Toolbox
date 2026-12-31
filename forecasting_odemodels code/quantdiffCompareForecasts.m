@@ -41,15 +41,16 @@ function R = quantdiffCompareForecasts(optionsHandles, windows, horizon, varargi
 %                   cover50, cover95, WIS, WIS_log, WIS_baseline, relWIS
 %     R.byHorizon   table, one row per model and horizon: means over the windows
 %                   (MAE, RMSE, coverage50 and coverage95 in percent, WIS, WIS_log,
-%                   WIS_baseline, relWIS = mean WIS / mean baseline WIS, nWindows)
+%                   WIS_baseline, relWIS, nWindows, WIS_paired, nWindowsBaseline,
+%                   nWindowsModel)
 %     R.summary     table, one row per model: the same means over all windows and
 %                   horizons (nTargets = number of targets averaged).
 %                   Summary coverage requires all requested observations.
 %     R.files       result files read (windows x models)
-%   The means use only the targets that every model has a score for, so the
-%   models are always compared on the same observations. The mean of the WIS
-%   over horizons and origins, divided by the baseline's, is the relative WIS of
-%   the forecast hubs.
+%   nTargetsModel (also nTargets) and nWindowsModel (also nWindows) count
+%   observations scored by every model. WIS_paired and WIS_baseline use
+%   the subset with a baseline score (nTargetsBaseline or nWindowsBaseline).
+%   relWIS is the ratio of those paired means when WIS_baseline is positive.
 %
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -156,6 +157,8 @@ for w = 1:nW
         end
         R.files{w, k} = fname;
         nCalib = size(F.data1, 1);
+        quantdiffCheckNegativeData(member.method, F.datalatest, 1:nCalib, ...
+            mfilename, paramsk.fixI0, horizon, tstart-1);
         obs = F.datalatest(:, [1 fitIdx + 1]);
         calib = F.data1(:, [1 fitIdx + 1]);
 
@@ -218,33 +221,16 @@ for field = {'WIS','WIS_baseline'}
     R.perHorizon.([name '_through_lead']) = through(:);
 end
 
-% ---- means over the targets every model has a score for
-common = all(isfinite(WIS), 3);                       % windows x horizons
-useBase = ~strcmp(baseType, 'none');
-if useBase, common = common & isfinite(WISB); end
-
-cModel = cell(K * nH, 1); B = nan(K * nH, 10); r = 0;
-for k = 1:K
-    for h = 1:nH
-        r = r + 1;
-        cModel{r} = labels{k};
-        B(r, :) = [h, localMeans(AE(:, h, k), SE(:, h, k), C50(:, h, k), C95(:, h, k), WIS(:, h, k), WISL(:, h, k), WISB(:, h), common(:, h))];
-    end
-end
-namesB = {'horizon', 'MAE', 'RMSE', 'coverage50', 'coverage95', 'WIS', 'WIS_log', 'WIS_baseline', 'relWIS', 'nWindows'};
+% ---- absolute model scores and matched baseline comparisons
+[Sm, B] = qdfComparisonMeans(AE, SE, C50, C95, WIS, WISL, WISB, OBS);
+cModel = repelem(labels(:),nH,1);
+metrics = {'MAE', 'RMSE', 'coverage50', 'coverage95', 'WIS', 'WIS_log', 'WIS_baseline', 'relWIS'};
+namesB = [{'horizon'}, metrics, {'nWindows', 'WIS_paired', 'nWindowsBaseline'}];
 R.byHorizon = [table(cModel, 'VariableNames', {'model'}), array2table(B, 'VariableNames', namesB)];
-
-Sm = nan(K, 9);
-for k = 1:K
-    Sm(k, :) = localMeans(reshape(AE(:, :, k), [], 1), reshape(SE(:, :, k), [], 1), reshape(C50(:, :, k), [], 1), ...
-        reshape(C95(:, :, k), [], 1), reshape(WIS(:, :, k), [], 1), reshape(WISL(:, :, k), [], 1), WISB(:), common(:));
-end
-% Keep lead-specific results but do not report partial coverage for the full horizon.
-if any(~isfinite(OBS(:)))
-    Sm(:,3:4) = NaN;
-end
-R.summary = [table(labels(:), 'VariableNames', {'model'}), array2table(Sm, 'VariableNames', ...
-    {'MAE', 'RMSE', 'coverage50', 'coverage95', 'WIS', 'WIS_log', 'WIS_baseline', 'relWIS', 'nTargets'})];
+R.byHorizon.nWindowsModel = R.byHorizon.nWindows;
+namesS = [metrics, {'nTargets', 'WIS_paired', 'nTargetsBaseline'}];
+R.summary = [table(labels(:), 'VariableNames', {'model'}), array2table(Sm, 'VariableNames', namesS)];
+R.summary.nTargetsModel = R.summary.nTargets;
 R.windows = windows; R.horizon = horizon; R.aggregate = agg; R.baseline = baseType;
 
 if doSave
@@ -258,25 +244,7 @@ end
 
 fprintf('\nForecast comparison: %d window(s), horizon %d', nW, horizon);
 if agg > 1, fprintf(', totals over blocks of %d steps', agg); end
-fprintf(', baseline: %s. Means over the %d target(s) scored for every model.\n', baseType, nnz(common));
+fprintf(', baseline: %s. %d common model target(s), %d paired with the baseline.\n', ...
+    baseType, R.summary.nTargetsModel(1), R.summary.nTargetsBaseline(1));
 disp(R.summary)
-end
-
-
-% <============================================================================>
-% < Means over the selected targets                                           ==>
-% <============================================================================>
-function v = localMeans(ae, se, c50, c95, wis, wisl, wisb, use)
-% [MAE RMSE coverage50 coverage95 WIS WIS_log WIS_baseline relWIS n]
-use = logical(use(:));
-n = nnz(use);
-if n == 0
-    v = [nan(1, 8) 0];
-    return
-end
-wb = mean(wisb(use));
-ratio = NaN;
-if wb > 0, ratio = mean(wis(use)) / wb; end
-v = [mean(ae(use)), sqrt(mean(se(use))), 100 * mean(c50(use)), 100 * mean(c95(use)), ...
-     mean(wis(use)), mean(wisl(use)), wb, ratio, n];
 end

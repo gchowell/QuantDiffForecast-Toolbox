@@ -236,7 +236,9 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             warnings.warn(f"Cannot record a reusable forecast configuration ({exc}). "
                           "The forecast can still be inspected and scored directly.")
     nrows = data.shape[0]
-    numparams = get_nparams(method1, dist1, int(np.sum(params.fixed == 0)),
+    free_model = params.free_model
+    n_model = int(np.count_nonzero(free_model))
+    numparams = get_nparams(method1, dist1, n_model,
                             nfit * (params.fixI0 == 0))
     nEffWindow, nEffInfo = effective_n(windowsize1 * nfit, nfit, params.fixI0)
     if numparams >= nEffWindow - 1:
@@ -256,7 +258,8 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
         warnings.warn(f"{caller}:tend1 - tend1 = {tend1} exceeds the data ({nrows} rows); "
                       f"using tend1 = {tend_new}.")
         tend1 = tend_new
-    check_negative_data(method1, data, range(tstart1, tend1 + windowsize1), caller)
+    check_negative_data(method1, data, range(tstart1, tend1 + windowsize1), caller,
+                        fix_initial=params.fixI0, horizon=forecastingperiod)
     check_initial_states(vars, tend1, caller)
 
     nz = params.num + nfit + 2
@@ -307,7 +310,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
         nEff, _ = effective_n(ydata.size, nfit, params.fixI0)
         adj = aicc_count_adjustment(method1, ydata, nfit, params.fixI0,
                                     P_hat[params.num + nfit], P_hat[params.num + nfit + 1])
-        AICc, part1, part2, kpar = get_aicc(method1, dist1, int(np.sum(params.fixed == 0)),
+        AICc, part1, part2, kpar = get_aicc(method1, dist1, n_model,
                                             nfit * (params.fixI0 == 0), fval, nEff, adj)
         AICcs.append([i, AICc, part1, part2, kpar])
 
@@ -545,7 +548,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
         if verbose:
             lab = ", ".join(f"{_safe_label(params.label[k])}={P_hat[k]:.4g} "
                             f"[{q025[k]:.4g}, {q975[k]:.4g}]"
-                            for k in range(params.num) if params.fixed[k] == 0)
+                            for k in range(params.num) if free_model[k])
             print(f"[{caller}] window {i}: {lab}; AICc = {AICc:.2f}")
             summary = audit["summary"]
             print(f"[{caller}] {summary['status']}: {M}/{requested_per_window} refits accepted, "
@@ -630,7 +633,7 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             # parameter histograms as CSV, as the MATLAB runner does when printscreen1 = 1
             for w in windows:
                 for k in range(params.num):
-                    if params.fixed[k] == 0:
+                    if free_model[k]:
                         counts, edges = np.histogram(w.Phatss[:, k], bins=10)
                         centers = (edges[:-1] + edges[1:]) / 2
                         pd.DataFrame({"BinEdges": np.round(centers, 4), "Counts": counts}).to_csv(

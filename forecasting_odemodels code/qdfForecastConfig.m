@@ -9,6 +9,11 @@ if isfield(vars,'window'), vars = rmfield(vars,'window'); end
 % Version 3 requires a bootstrap acceptance audit and compacted, accepted draws.
 cfg = struct('version',3,'method',method,'dist',dist,'starts',starts,'bootstrap',B, ...
     'model',snapshot(model),'params',snapshot(params),'vars',snapshot(vars),'solver',solver);
+% Reject pre-correction forecasts only for models whose count has changed.
+free = qdfFreeModelParams(params);
+if any((params.fixed(:)' == 0) & ~free)
+    cfg.freeModel = free;
+end
 end
 
 function out = snapshot(value)

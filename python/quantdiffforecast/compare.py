@@ -19,7 +19,8 @@ import pandas as pd
 from .weight_rules import ensemble_weight_rule, relative_wis_weights, write_ensemble_weights
 
 from .baseline import baseline_forecast, empirical_targets
-from .config import Options, QuantDiffForecastError, load_data, series_metadata, series_tag, validate_mapping
+from .config import (Options, QuantDiffForecastError, check_negative_data, load_data,
+                     series_metadata, series_tag, validate_mapping)
 from .provenance import check_forecast_config, forecast_config
 from .runners import forecast_member_name, forecast_table, load_forecast, run_forecasting
 from .scoring import (QUANTILE_NAMES, _forecast_truth, compute_quantiles, forecast_scores,
@@ -58,14 +59,18 @@ def _member_paths(options_list, expected, fit_pos, tstart, tend, W, horizon):
     return paths
 
 
-def _load_member(path, expected, variables, position):
+def _load_member(path, expected, opts, position, tstart, horizon):
     result = load_forecast(path)
     meta = result.get("meta", {})
     check_forecast_config(meta.get("forecast_config"), expected, path)
     # All slices share a configuration digest, so also verify the saved slice.
-    if any(meta.get(key) != value for key, value in series_metadata(variables, position).items()):
+    if any(meta.get(key) != value for key, value in series_metadata(opts.vars, position).items()):
         raise QuantDiffForecastError(f"Saved forecast {path} does not match the requested series. "
                                      "Regenerate the forecast with the current runner.")
+    # Saved files can predate count checks. Validate raw observations before aggregation.
+    check_negative_data(opts.method1, result["datalatest"], range(1, len(result["data1"]) + 1),
+                        "saved forecast", fix_initial=opts.params.fixI0,
+                        horizon=horizon, row_offset=tstart - 1)
     return result
 
 
@@ -78,6 +83,9 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
     windows       rows [first calibration row (1-based), number of calibration rows]
     fit_index     position within vars.fit_index of the series to score (0-based)
     Returns a dict with DataFrames perHorizon, byHorizon and summary.
+    nTargets and nWindows count scores common to all models. WIS_paired and
+    WIS_baseline use only the subset with an available baseline score.
+    relWIS is the ratio of those paired means when WIS_baseline is positive.
     """
     if isinstance(options_list, Options):
         options_list = [options_list]
@@ -131,7 +139,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
                     f"quantdiffCompareForecasts:missing - No result file for {labels[k]}, "
                     f"calibration rows {tstart}-{tstart + W - 1}, horizon {horizon}:\n  {fpath}\n"
                     "Run run_forecasting first, or call this function with run=True.")
-            F = _load_member(fpath, expected[k], o.vars, fit_index)
+            F = _load_member(fpath, expected[k], o, fit_index, tstart, horizon)
             files[w][k] = os.path.basename(fpath)
             statuses[w][k] = F["meta"]["bootstrapStatus"]
             nCalib = F["data1"].shape[0]
@@ -180,27 +188,32 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
         per[field + "_at_lead"] = per[field]
         per[field + "_through_lead"] = (np.cumsum(values, axis=1) / h).ravel()
 
+    # Keep absolute scores even when a short history cannot supply a baseline.
+    # WISB stays missing when the baseline is disabled.
     common = np.all(np.isfinite(WIS), axis=2)
-    if baseline != "none":
-        common &= np.isfinite(WISB)
 
     def means(ae, se, c50, c95, wis, wisl, wisb, use):
-        use = use.ravel().astype(bool)
         n = int(use.sum())
         if n == 0:
-            return [np.nan] * 8 + [0]
-        ae, se, c50, c95, wis, wisl, wisb = (a.ravel()[use] for a in (ae, se, c50, c95, wis, wisl, wisb))
-        wb = np.mean(wisb)
-        return [ae.mean(), np.sqrt(se.mean()), 100 * c50.mean(), 100 * c95.mean(), wis.mean(),
-                wisl.mean(), wb, wis.mean() / wb if wb > 0 else np.nan, n]
+            return [np.nan] * 8 + [0, np.nan, 0]
+        paired = use & np.isfinite(wisb)
+        nb = int(paired.sum())
+        wp = wis[paired].mean() if nb else np.nan
+        wb = wisb[paired].mean() if nb else np.nan
+        return [ae[use].mean(), np.sqrt(se[use].mean()), 100 * c50[use].mean(),
+                100 * c95[use].mean(), wis[use].mean(), wisl[use].mean(),
+                wb, wp / wb if wb > 0 else np.nan, n, wp, nb]
     cols = ["MAE", "RMSE", "coverage50", "coverage95", "WIS", "WIS_log", "WIS_baseline", "relWIS"]
     by = [[labels[k], h + 1] + means(AE[:, h, k], SE[:, h, k], C50[:, h, k], C95[:, h, k],
                                       WIS[:, h, k], WISL[:, h, k], WISB[:, h], common[:, h])
           for k in range(K) for h in range(nH)]
-    byH = pd.DataFrame(by, columns=["model", "horizon"] + cols + ["nWindows"])
+    byH = pd.DataFrame(by, columns=["model", "horizon"] + cols +
+                       ["nWindows", "WIS_paired", "nWindowsBaseline"])
+    byH["nWindowsModel"] = byH["nWindows"]
     sm = [[labels[k]] + means(AE[:, :, k], SE[:, :, k], C50[:, :, k], C95[:, :, k], WIS[:, :, k],
                               WISL[:, :, k], WISB, common) for k in range(K)]
-    summary = pd.DataFrame(sm, columns=["model"] + cols + ["nTargets"])
+    summary = pd.DataFrame(sm, columns=["model"] + cols + ["nTargets", "WIS_paired", "nTargetsBaseline"])
+    summary["nTargetsModel"] = summary["nTargets"]
     # Full-horizon coverage requires all observations even when some losses
     # can be compared on a smaller set of shared targets.
     if not np.isfinite(OBS).all():
@@ -220,7 +233,8 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
         R["savedTo"] = stem
     if verbose:
         print(f"\nForecast comparison: {nW} window(s), horizon {horizon}, baseline: {baseline}. "
-              f"Means over the {int(common.sum())} target(s) scored for every model.")
+              f"{summary.nTargetsModel.iloc[0]} common model target(s), "
+              f"{summary.nTargetsBaseline.iloc[0]} paired with the baseline.")
         print(summary.to_string(index=False))
     return R
 
@@ -372,7 +386,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
                 raise FileNotFoundError(f"run_ensemble:missing - Result file for model {k + 1} "
                                         f"({model_names[k]}), window {W} not found:\n  {fpath}\n"
                                         "Run run_forecasting for it first.")
-            F = _load_member(fpath, expected[k], options_list[k].vars, fit_index)
+            F = _load_member(fpath, expected[k], options_list[k], fit_index, tstart, forecastingperiod)
             R["bootstrapStatus"][wi][k] = F["meta"]["bootstrapStatus"]
             S.append(F)
             curves.append(np.maximum(F["forecast2"], 0))

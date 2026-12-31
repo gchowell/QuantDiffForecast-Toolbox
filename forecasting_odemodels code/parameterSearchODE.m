@@ -38,7 +38,8 @@ try
     end
     fitcurve = quantdiffObservationCurve(states,vars);
     fixI0 = isfield(params,'fixI0') && params.fixI0;
-    objfunction = quantdiffObjectiveValue(fitcurve,ydata,method1,alpha,d,numFitIndices,fixI0);
+    checked = isfield(vars,'qdfCheckedData') && vars.qdfCheckedData;
+    objfunction = quantdiffObjectiveValue(fitcurve,ydata,method1,alpha,d,numFitIndices,fixI0,checked);
     if nargout > 1 && ~isfinite(objfunction)
         error('QuantDiffForecast:InvalidObjective', ...
             'A positive count at zero mean cannot be accepted as a fit.');

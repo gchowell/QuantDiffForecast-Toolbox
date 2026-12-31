@@ -180,7 +180,8 @@ printscreen1=printscreen1_INP;
 % <====== Check that the number of estimated parameters is smaller than the number of data points= ===========>
 % <===========================================================================================================>
 
-numparams=get_nparams(method1,dist1,sum(params.fixed==0),length(vars.fit_index).*(params.fixI0==0));
+freeModel = qdfFreeModelParams(params);
+numparams=get_nparams(method1,dist1,nnz(freeModel),length(vars.fit_index).*(params.fixI0==0));
 
 % Observations the fit has to explain: with params.fixI0 = 1 the first point of
 % every fitted series is matched exactly by construction and is not counted
@@ -227,11 +228,9 @@ end
 % ============================ Rolling window analysis=====================================>
 % <==================================================================================>
 
-% Count likelihoods (method1 = 1, 3, 4, 5) cannot fit negative observations: stop
-% now, before any fitting, and list the offending rows of every calibration
-% window (rows tstart1 .. tend1+windowsize1-1). Rows used only to evaluate
-% forecasts are not checked.
-quantdiffCheckNegativeData(method1, data, tstart1:(tend1+windowsize1-1), mfilename);
+% Check the union of calibration rows and all available forecast targets.
+quantdiffCheckNegativeData(method1, data, tstart1:(tend1+windowsize1-1), ...
+    mfilename, params.fixI0, forecastingperiod);
 
 % Later windows restart the states that are not fitted from vars.initial unless
 % the options file supplies vars.initialFcn: say so once, before any fitting.
@@ -404,7 +403,7 @@ for i=tstart1:1:tend1  %rolling window analysis
     fvalAdjustAICc=quantdiffAICcCountAdjustment(method1,ydata,length(vars.fit_index),params.fixI0, ...
         P_model1d(params.num+length(vars.fit_index)+1),P_model1d(params.num+length(vars.fit_index)+2));
 
-    [AICc,part1,part2,numparams]=getAICc(method1,dist1,sum(params.fixed==0),length(vars.fit_index).*(params.fixI0==0),fval,nEff,fvalAdjustAICc);
+    [AICc,part1,part2,numparams]=getAICc(method1,dist1,nnz(freeModel),length(vars.fit_index).*(params.fixI0==0),fval,nEff,fvalAdjustAICc);
 
     AICcs=[AICcs;[i AICc part1 part2 numparams]];
 
@@ -876,7 +875,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     % Fixed parameters have no bootstrap spread: they get no panel and no
     % histogram CSV. Panels are laid out up to four per row so titles do not collide.
-    freeIdx = find(params.fixed==0);
+    freeIdx = find(freeModel);
     nCols = max(1, min(4, numel(freeIdx))); nRows = max(1, ceil(numel(freeIdx)/nCols));
 
     if printscreen1 && ~isempty(freeIdx)
@@ -890,7 +889,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
     for j=1:params.num
 
-        if printscreen1 && params.fixed(j)==0
+        if printscreen1 && freeModel(j)
             nexttile(find(freeIdx==j))
             hist(Phatss_model1(:,j))
             hold on
@@ -926,18 +925,18 @@ for i=tstart1:1:tend1  %rolling window analysis
         params1=[params1 param_estims(j,1,cc1)  param_estims(j,2,cc1) param_estims(j,3,cc1) ];
 
         if isempty(params.label)
-            if printscreen1 && params.fixed(j)==0, xlabel(strcat('param(',num2str(j),')')), end
+            if printscreen1 && freeModel(j), xlabel(strcat('param(',num2str(j),')')), end
             cad1=strcat('param(',num2str(j),')=',num2str(param_estims(j,1,cc1),2),' (95% CI:',num2str(param_estims(j,2,cc1) ,2),',',num2str(param_estims(j,3,cc1) ,2),')');
 
             paramslabels1(1+(j-1)*3:j*3)={strcat('param(',num2str(j),')'), strcat('param(',num2str(j),')_95%CI LB'), strcat('param(',num2str(j),')_95%CI UB')};
         else
-            if printscreen1 && params.fixed(j)==0, xlabel(params.label(j)), end
+            if printscreen1 && freeModel(j), xlabel(params.label(j)), end
             cad1=strcat(cell2mat(params.label(j)),'=',num2str(param_estims(j,1,cc1),2),' (95% CI:',num2str(param_estims(j,2,cc1) ,2),',',num2str(param_estims(j,3,cc1) ,2),')');
 
             paramslabels1(1+(j-1)*3:j*3)={cell2mat(params.label(j)), strcat(cell2mat(params.label(j)),'_95%CI LB'), strcat(cell2mat(params.label(j)),'_95%CI UB')};
         end
 
-        if printscreen1 && params.fixed(j)==0
+        if printscreen1 && freeModel(j)
             ylabel('Frequency')
 
             title(paramTitle(cad1))

@@ -85,6 +85,13 @@ model=modelX;
 params=paramsX;
 vars=qdfValidateSeries(varsX,numel(varsX.initial));
 
+% Validate observations once, outside the solver loop. Noise-free profile
+% calculations supply model expectations rather than observed counts.
+if ~(isfield(vars,'window') && isfield(vars.window,'profileMeans') && vars.window.profileMeans)
+    quantdiffCheckNegativeData(method1, data1, 1:size(data1,1), mfilename, params.fixI0);
+end
+vars.qdfCheckedData = true;
+
 % Calculate time vector from data column and a scaling factor DT
 timevect = data1(:,1) * DT;
 

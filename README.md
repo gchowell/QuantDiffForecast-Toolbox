@@ -2,9 +2,9 @@
 
 QuantDiffForecast fits ordinary differential equation (ODE) models to one or more observed time series in MATLAB. It estimates parameters, generates short-term forecasts with prediction intervals, and evaluates forecasts against held-out observations. The quick start uses daily influenza counts from San Francisco in 1918. A second example fits reported COVID-19 cases in Spain. You can use your own model by specifying its equations and how each observed series relates to a model state.
 
-**Version 2.4.0** · [Changelog](CHANGELOG.md) · [Upgrading from an earlier version](#outputs)
+**Version 2.5.0** · [Changelog](CHANGELOG.md) · [Validation results](#validation-results) · [Upgrading from an earlier version](#outputs)
 
-MATLAB and Python now retry unresolved bootstrap fits on the same simulated data. Only accepted refits contribute to uncertainty estimates and forecast scores. Check the [bootstrap status](#bootstrap-safeguards) for each window before interpreting the results.
+Version 2.5.0 corrects the parameter count for equal bounds, preserves model scores when the baseline is unavailable and checks count data before fitting and evaluation.
 
 [Quick start](#quick-start) · [Bootstrap safeguards](#bootstrap-safeguards) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
@@ -50,7 +50,7 @@ print(res.windows[0].series[0].performance_forecasting)
 
 Python writes results to `output/` in the working directory by default. It uses `.npz` files for numerical results and JSON for failed forecast audits. The CSV exports follow the MATLAB conventions. Python drops the backslash from parameter labels such as `\beta` in histogram filenames.
 
-In the [1918 influenza check](#check-the-1918-influenza-example), MATLAB and Python agreed on the point estimates to the precision shown. The optimizers and random number generators differ, so retry counts, intervals and scores can vary even with the same seed. Use [the comparison script](python/demos/05_compare_with_matlab.py) for a broader check. See the [Python guide](python/README.md) for the function table and custom models.
+The MATLAB and Python optimizers and random number generators differ, so retry counts, intervals and scores can vary even with the same seed. For the [1918 influenza example](#check-the-1918-influenza-example), the v2.4.0 comparison gave the same point estimates to the precision shown. Python recovered two refits on retry and accepted all 300. Use [the comparison script](python/demos/05_compare_with_matlab.py) for a broader check. See the [Python guide](python/README.md) for the function table and custom models.
 
 ## Quick start
 
@@ -136,7 +136,7 @@ disp(struct2table(S))
 
 The controlled check should end with `All controlled safeguard checks passed.` Its four cases accept 20/20, 99/100, 19/20 and 18/20 datasets, respectively. The deliberate `FAIL` in the last case verifies that the runner releases zero draws.
 
-In the native MATLAB forecast check, the estimated transmission rate was **β = 0.7721** and the estimated dispersion was **α = 1.693**. All 300 refits passed on the first attempt. The saved arrays contained 300 model trajectories and 6,000 predictive draws, each covering 27 days. The Python run recovered two refits on retry and also accepted all 300. Both runs yielded `PASS`. A different retry count alone does not indicate a problem.
+**MATLAB v2.5.0 result — `PASS`.** The original fit converged with transmission rate **β = 0.7721** and negative-binomial dispersion **α = 1.693**. All 300 bootstrap refits passed on the first attempt. The check verified 300 model trajectories and 6,000 predictive draws, each spanning 17 calibration days and 10 forecast days. This checks numerical convergence and the saved forecast arrays. To assess forecast accuracy, [score the held-out observations](#read-a-forecast-score).
 
 ## Using your own data
 
@@ -158,7 +158,7 @@ vars.fit_diff  = [0, 1];
 | State level, such as prevalence or cumulative cases | `0` | The state value at each observation time. |
 | Count per interval, such as daily new cases | `1` | `abs([C(1); diff(C)])` for the selected state `C`. The first value uses the initial state. Later values use absolute increments. |
 
-For daily incidence, supply daily counts and choose a nondecreasing cumulative model state. For cumulative observations, use a level mapping. The runner reads each observed column as supplied. Poisson and negative-binomial models require nonnegative integer counts. The count-likelihood runners report negative observations in calibration rows. [Observation mapping](forecasting_odemodels%20code/quantdiffObservationCurve.m)
+For daily incidence, supply daily counts and choose a nondecreasing cumulative model state. For cumulative observations, use a level mapping. The runner reads each observed column as supplied. For Poisson and negative-binomial methods (1, 3, 4 and 5), every observation used in the likelihood and every known target must be a finite nonnegative integer. Checks run before aggregation. Keep pending targets as `NaN`. A first observation used only as a fixed initial state may be fractional, but it must be finite and nonnegative. If that row also contributes to fitting another window, it must be an integer. Fitted means can be fractional. Methods 0 and 6 allow continuous responses. [Observation mapping](forecasting_odemodels%20code/quantdiffObservationCurve.m)
 
 Map each observed column to a distinct state. For example, assigning both columns to state 5 would assign two initial values to a single state. Both implementations reject that mapping before fitting, even if the flags differ.
 
@@ -224,7 +224,16 @@ The following scores describe the earlier release, which included the fixed firs
 
 Comparisons and ensembles check the saved settings, input data, selected series and bootstrap audit before reusing a forecast. A missing single-window forecast can be generated with the run option. Rerun the forecast explicitly if its configuration differs or its bootstrap audit is missing or invalid. Preserve a historical run under a separate output location before replacing it. By default, `'Run', false` requires saved files. Give each model configuration a distinct `model.name` when changing settings, such as the bootstrap count, that do not appear in filenames. For files from a rolling run such as `Run_Forecasting_ODEModel(opts, 1, 3, 17, 10)`, use `[1 17; 2 17; 3 17]` and `'Tend', 3` to match the saved filenames. For multiple observed series, `'FitIndex', 2` selects the second fitted series.
 
-`R.perHorizon` has one row per model, origin and target. `R.byHorizon` averages over origins for each lead, and `R.summary` averages over all targets with finite scores for every model and the chosen baseline. Summary `relWIS` is the mean model WIS divided by the mean baseline WIS. For daily counts, use `'Aggregate', 7` to score weekly totals. The scorer sums each predictive trajectory and the observations over successive seven-day blocks before scoring. A 14-day horizon gives two weekly targets. With a ten-day horizon, only the first seven days form a complete block. [Model comparison](forecasting_odemodels%20code/quantdiffCompareForecasts.m)
+`R.perHorizon` has one row per model, origin and target. `R.byHorizon` averages over origins for each lead, and `R.summary` averages over targets with finite WIS for every model. Missing baseline intervals leave those scores intact. Summary coverage still requires all requested observations.
+
+| Comparison fields | Interpretation |
+| --- | --- |
+| `nTargetsModel` and `nWindowsModel` | Common model targets overall and common windows at each lead. The original `nTargets` and `nWindows` columns report these same counts. |
+| `nTargetsBaseline` and `nWindowsBaseline` | Common targets and windows that also have a baseline WIS. |
+| `WIS_paired` and `WIS_baseline` | Mean model and baseline scores on this paired subset. |
+| `relWIS` | `WIS_paired / WIS_baseline`. The ratio is `NaN` when the subset is empty or the mean baseline WIS is zero. |
+
+For daily counts, use `'Aggregate', 7` to score weekly totals. The scorer sums each predictive trajectory and the observations over successive seven-day blocks before scoring. A 14-day horizon gives two weekly targets. With a ten-day horizon, only the first seven days form a complete block. [Model comparison](forecasting_odemodels%20code/quantdiffCompareForecasts.m)
 
 ### Baselines and forecast ensembles
 
@@ -336,7 +345,7 @@ The fitting and profile runners expect a fit-type options function (13 outputs).
 | `cadfilename1`, `caddisease`, `datatype` | Input filename, dataset label and observed quantity. The labels appear in output filenames. |
 | `model.fc`, `model.name` | ODE function handle and a label for this model or analysis. |
 | `params.label`, `params.initial`, `params.LB`, `params.UB` | Parameter names, starting values and finite bounds in the order used by the ODE. Starting values must lie within the bounds. |
-| `params.fixed`, `params.fixI0` | `fixed = 1` holds the corresponding parameter at its initial value. `fixI0 = 1` pins each fitted state’s initial value to its first observation. Set a parameter’s `fixed` entry to `0` to estimate it, or set `fixI0 = 0` to estimate the fitted states’ initial values. With estimated initial values, each bootstrap dataset draws the first observation of every series from its fitted observation distribution. With pinned initial values, it retains the recorded first observations. |
+| `params.fixed`, `params.fixI0` | `fixed = 1` holds the corresponding parameter at its initial value. `fixI0 = 1` pins each fitted state’s initial value to its first observation. To estimate a parameter, set its `fixed` entry to `0` and give it distinct bounds. Set `fixI0 = 0` to estimate the fitted states’ initial values. With estimated initial values, each bootstrap dataset draws the first observation of every series from its fitted observation distribution. With pinned initial values, it retains the recorded first observations. |
 | `params.conditionBootstrapOnFirst` | Optional, default false. With `fixI0 = 0`, set this to true to retain each recorded first observation during bootstrap refitting and in-sample predictive draws. The initial state is still estimated. Intervals then condition on those observations and can collapse when only the first count informs a parameter. |
 | `vars.label`, `vars.initial`, `vars.fit_index`, `vars.fit_diff` | State names, initial conditions, observed-state indices and level/increment flags. |
 | `vars.initialFcn` (optional) | Function of the current parameters, fitted initial values and calibration window. See [Initial conditions for each window](#initial-conditions-for-each-window). |
@@ -380,13 +389,15 @@ The named quick-start options and the default forecast options enable parallel l
 | `params.polish` | `false` | Try Nelder–Mead refinement and retain an improved objective |
 | `params.polish_gradient_tol`, `params.polish_budget` | `1e-2`, `100` | Refinement gradient threshold and evaluation budget per free parameter |
 
+An explicitly fixed model parameter and one fixed in advance by equal bounds both contribute zero to the parameter count. An estimate that reaches one end of a nonzero interval still counts. The same rule governs the calibration-length check, AICc, profile likelihood and residual degrees of freedom. In a Gaussian bootstrap the variance is $\mathrm{SSE}/(n_{\mathrm{eff}}-p)$, where $p$ counts fitted model parameters and estimated initial states. AICc counts an additional variance parameter.
+
 For $s$ observed series and $W$ rows per series, the effective sample size is $s(W-1)$ when initial observations are pinned and $sW$ when the initial values are estimated. The corrected Akaike information criterion (AICc) requires at least $k+2$ informative observations for $k$ estimated quantities. The quick start has 16 informative observations and two estimated quantities (β and α). Least-squares AICc includes one Gaussian variance regardless of bootstrap noise. Method 6 uses the Laplace likelihood and counts its scale. With `fixI0 = 1`, the first observation of each fitted series sets its starting value. Fitting, profile likelihood and bootstrap refits score the subsequent observations. With `fixI0 = 0`, they score every observation, including the first. Count-likelihood AICc restores the log-factorial constants for exactly the scored observations. Compare AICc values for the same responses, calibration rows and initial-value treatment. [Optimizer](forecasting_odemodels%20code/fit_model.m) · [AICc](forecasting_odemodels%20code/getAICc.m) · [Effective sample size](forecasting_odemodels%20code/quantdiffEffectiveN.m)
 
 </details>
 
 ## Outputs
 
-**Upgrading to 2.4.0.** Archive earlier outputs and regenerate fits and forecasts before reusing them in the updated readers, plotters, comparisons or ensembles. Saved forecasts now use configuration version 3 and include a bootstrap audit. Rerun older parameter recovery replicates to include them in new summaries.
+**Upgrading to 2.5.0.** If any model parameter has `fixed = 0` and identical lower and upper bounds, regenerate its fits, bootstrap runs and forecasts. Comparisons and ensembles check the updated configuration for those models. Other valid 2.4.0 forecasts can be rescored. Run the comparison again to obtain the paired WIS and sample sizes. If upgrading from before 2.4.0, regenerate fits, forecasts and recovery replicates to include configuration version 3 and the bootstrap audit. Preserve earlier results in a separate folder.
 
 If a saved rerun fails the bootstrap checks, a `BootstrapAudit-*` file blocks reuse of the previous forecast even if its file is still present. Inspect the failure record and rerun the same configuration successfully to clear the block. MATLAB reports `QuantDiffForecast:BootstrapFailed`. Python raises `quantdiffforecast.bootstrap.BootstrapFailure` and stores the diagnostics in the exception’s `audit` attribute.
 
@@ -514,6 +525,19 @@ Every figure in this section was generated with conditional fitting in release 2
 ![Cumulative MAE, MSE, 95% prediction interval coverage and WIS for the 17-observation quick-start forecast](docs/images/forecastingPerformance.png)
 
 </details>
+
+## Validation results
+
+The following checks passed for **v2.5.0**. The [validation guide](docs/validation-2.5.0.md) includes the commands and numerical results.
+
+| Test suite | Passed | What the tests checked |
+| --- | ---: | --- |
+| MATLAB revision tests | 4/4 | Free parameter counts, Gaussian bootstrap scale, paired scoring and count validation, including saved forecasts |
+| MATLAB regression functions | 14/14 | Bootstrap safeguards, likelihoods, coverage and saved data, including 10/10 forecast-score checks and 10/10 initial-condition checks |
+| MATLAB smoke tests | 22/22 | All three suites (8/8, 10/10 and 4/4) passed in 163.97 seconds. They exercised fitting, forecasting, plotting, rolling windows, multiple series, profile likelihood and parameter recovery. |
+| [MATLAB 1918 influenza forecast](#check-the-1918-influenza-example) | 300/300 refits | The original fit converged. All refits passed on the first attempt, with zero unresolved and 6,000 verified predictive draws. |
+| Python 3.12.16 | 193/193 | Full suite across two runs, including 24 new regression tests |
+| GNU Octave 7.3.0 | 19/19 | Test functions covering numerical routines, saved comparisons and influenza forecasts with fixed and estimated initial states |
 
 ## Checks and support
 

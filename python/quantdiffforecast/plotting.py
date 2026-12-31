@@ -167,7 +167,7 @@ def plot_parameters(result, window=None, save=True, show=False):
     w = window or result.windows[-1]
     p = o.params
     items = [(k, _tex(p.label[k]), w.Phatss[:, k], w.P[k], w.param_estims[k, 1:])
-             for k in range(p.num) if p.fixed[k] == 0]
+             for k in np.flatnonzero(p.free_model)]
     nfit = len(o.vars.fit_index)
     if o.method1 in (3, 4, 5):
         k = p.num + nfit
@@ -248,7 +248,7 @@ def plot_ode_model(opts, windowsize1=None, M=20, seed=1, save=True, show=False):
         for _ in range(50):
             pj = p.initial.copy()
             if j > 0:
-                free = p.fixed == 0
+                free = p.free_model
                 pj[free] = rng.uniform(p.LB[free], p.UB[free])
             z = np.concatenate([pj, d[0, 1:], [1, 1]])
             try:

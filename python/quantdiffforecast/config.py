@@ -92,6 +92,16 @@ class Params:
     def num(self) -> int:
         return len(self.label)
 
+    @property
+    def free_model(self) -> np.ndarray:
+        """Model coordinates with room to vary, excluding initial and noise terms.
+
+        Evaluate on access because options can change after construction. Reaching
+        a bound during optimization does not remove a free parameter.
+        """
+        return ((np.asarray(self.fixed).ravel() == 0) &
+                (np.asarray(self.UB).ravel() > np.asarray(self.LB).ravel()))
+
 
 @dataclass
 class Vars:
@@ -225,25 +235,43 @@ def check_method(method1, caller="QuantDiffForecast"):
             f"(negative binomial) or 6 (SAD/Laplace).{hint}")
 
 
-def check_negative_data(method1, data, rows_1based, caller="QuantDiffForecast"):
-    """Count likelihoods cannot fit negative observations."""
+def check_negative_data(method1, data, rows_1based, caller="QuantDiffForecast", *,
+                        fix_initial=False, horizon=0, row_offset=0):
+    """Check count likelihood inputs before fitting or aggregating observed targets.
+
+    rows_1based spans the union of consecutive calibration windows. Only its
+    first row can be exclusively a fixed state. Later starts already occur
+    as informative counts in the preceding window. The last horizon rows
+    beyond calibration are target-only and can contain pending NaNs.
+    """
     if method1 not in (1, 3, 4, 5):
         return
-    rows = [r for r in rows_1based if 1 <= r <= data.shape[0]]
-    bad = []
-    for r in rows:
-        for c in range(1, data.shape[1]):
-            if data[r - 1, c] < 0:
-                bad.append(f"  row {r} (time {data[r-1,0]:g}), series {c}: {data[r-1,c]:g}")
-    if bad:
-        mname = "Poisson" if method1 == 1 else "negative binomial"
-        more = f"\n  ... and {len(bad) - 10} more" if len(bad) > 10 else ""
-        raise QuantDiffForecastError(
-            f"QuantDiffForecast:NegativeCounts - {caller}: the calibration data contain "
-            f"{len(bad)} negative value(s), which the {mname} likelihood (method1 = {method1}) "
-            "cannot fit.\n" + "\n".join(bad[:10]) + more +
-            "\nCorrect the data before fitting. Least squares (method1 = 0) and SAD "
-            "(method1 = 6) accept negative values.")
+    rows = np.asarray([r for r in rows_1based if 1 <= r <= data.shape[0]], dtype=int)
+    if not rows.size:
+        return
+    last = int(rows.max())
+    targets = np.arange(last + 1, min(last + horizon, data.shape[0]) + 1, dtype=int)
+    rows = np.concatenate((rows, targets))
+    vals = data[rows - 1, 1:]
+    fractional = vals != np.floor(vals)
+    if fix_initial:
+        fractional[0] = False
+    bad = (~np.isfinite(vals) | (vals < 0) | fractional)
+    bad[rows > last] &= ~np.isnan(vals[rows > last])
+    if not bad.any():
+        return
+    rr, cc = np.nonzero(bad)
+    details = []
+    for i, j in zip(rr[:10], cc[:10]):
+        r = rows[i]
+        details.append(f"  row {r + row_offset} (time {data[r-1,0]:g}), series {j+1}: {vals[i,j]:.17g}")
+    if rr.size > 10:
+        details.append(f"  ... and {rr.size - 10} more")
+    code = "NegativeCounts" if np.any(vals[bad] < 0) else "InvalidCount"
+    raise QuantDiffForecastError(
+        f"QuantDiffForecast:{code} - {caller}: method {method1} requires finite nonnegative "
+        "integer observations. Fixed initial states must be finite and nonnegative. "
+        "Only pending forecast targets may be NaN.\n" + "\n".join(details))
 
 
 def check_initial_states(vars: Vars, last_window_start, caller="QuantDiffForecast"):
