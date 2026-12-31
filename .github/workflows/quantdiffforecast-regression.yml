@@ -90,8 +90,9 @@ jobs:
           echo 'b0d800d75134fd760677349b5e4869d29d62052d079b816d2097684dc76dfe63  tablicious.tar.gz' | sha256sum -c -
           tar -xzf tablicious.tar.gz tablicious-0.4.7/inst
       - name: Run shared regressions and the Octave influenza forecast
-        working-directory: 'forecasting_odemodels code'
         run: |
+          # Change directories inside the shell so Docker never splits the folder name at the space.
+          cd 'forecasting_odemodels code'
           octave-cli --version
           octave-cli --quiet --no-init-file --no-history --eval "
             pkg load statistics;
