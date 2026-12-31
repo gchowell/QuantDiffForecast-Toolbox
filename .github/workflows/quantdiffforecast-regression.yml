@@ -1,0 +1,156 @@
+name: QuantDiffForecast regression tests
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Keep the numerical checks identical in MATLAB and Octave. The two suites
+# that return verdicts must fail the job even if they only print a failure.
+env:
+  QDF_SHARED_TESTS: >-
+    rng(1,'twister');
+    qdfTestFreeModelParams();
+    qdfTestComparisonMasks();
+    qdfTestCountValidation();
+    qdfTestSavedComparison();
+    qdfTestBootstrap1918('controlled');
+    qdfTestBootstrapInitial();
+    qdfTestNoiseAndLikelihood();
+    qdfTestOverdispersionCheck();
+    qdfTestConditioningAndReuse();
+    qdfTestCompleteCoverage();
+    qdfTestSeriesIntegrity();
+    scores = qdfTestForecastScores();
+    assert(size(scores,1) >= 10 && all(strcmp(scores(:,2),'PASS')), 'Forecast score checks failed or incomplete.');
+    initial = qdfTestInitialConditions();
+    assert(size(initial,1) >= 10 && all(strcmp(initial(:,2),'PASS')), 'Initial condition checks failed or incomplete.');
+    testAICcLabels();
+    testBenchmarkPointScores();
+    testEnsembleWeightRules();
+    testIssuedWIS();
+    testPointForecastMedians();
+
+jobs:
+  python:
+    name: Python 3.12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install the toolbox with the numerical versions tested for v2.5.0
+        run: |
+          python -m pip install -e '.[test]' \
+            numpy==2.3.5 scipy==1.17.0 pandas==2.2.3 matplotlib==3.10.8 joblib==1.5.3
+      - name: Run the full Python suite
+        run: python -m pytest -q --durations=10
+
+  octave:
+    name: GNU Octave 7.3
+    runs-on: ubuntu-24.04
+    container: debian:bookworm-slim
+    timeout-minutes: 30
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - name: Install Octave and Statistics
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git octave octave-statistics
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare Tablicious for the saved forecast tables
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o tablicious.tar.gz \
+            https://github.com/apjanke/octave-tablicious/releases/download/v0.4.7/tablicious-0.4.7.tar.gz
+          echo 'b0d800d75134fd760677349b5e4869d29d62052d079b816d2097684dc76dfe63  tablicious.tar.gz' | sha256sum -c -
+          tar -xzf tablicious.tar.gz tablicious-0.4.7/inst
+      - name: Run shared regressions and the Octave influenza forecast
+        working-directory: 'forecasting_odemodels code'
+        run: |
+          octave-cli --version
+          octave-cli --quiet --no-init-file --no-history --eval "
+            pkg load statistics;
+            addpath(fullfile(getenv('RUNNER_TEMP'),'tablicious-0.4.7','inst'));
+            assert(~isempty(which('table')), 'Tablicious table class missing.');
+            $QDF_SHARED_TESTS
+            qdfTestInfluenzaForecastOctave();
+          "
+
+  matlab:
+    name: MATLAB R2024a
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: matlab-actions/setup-matlab@31e8a613854930ab264642ff7484d4461689f95c # v3
+        with:
+          release: R2024a
+          products: >-
+            Optimization_Toolbox
+            Global_Optimization_Toolbox
+            Statistics_and_Machine_Learning_Toolbox
+      - name: Run shared regressions in MATLAB
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3
+        with:
+          command: >-
+            cd('forecasting_odemodels code');
+            ${{ env.QDF_SHARED_TESTS }}
+      - name: Check fitting, forecasting, plotting and parameter recovery
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3
+        with:
+          command: >-
+            cd('forecasting_odemodels code');
+            set(groot,'defaultFigureVisible','off');
+            rng(1,'twister');
+            R1 = qdfSmokeTest();
+            R2 = qdfSmokeTest2();
+            R3 = qdfSmokeTest3();
+            R = [R1; R2; R3];
+            assert(size(R1,1) >= 8 && size(R2,1) >= 10 && size(R3,1) >= 4, 'Incomplete MATLAB smoke suites.');
+            assert(all(strcmp(R(:,2),'PASS')), 'One or more MATLAB smoke tests failed.');
+      - name: Verify the 300-refit 1918 influenza forecast
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3
+        with:
+          command: >-
+            cd('forecasting_odemodels code');
+            set(groot,'defaultFigureVisible','off');
+            S = qdfTestBootstrap1918('forecast');
+            disp(struct2table(S,'AsArray',true));
+            assert(S.originalConverged && strcmp(S.status,'PASS'), 'Forecast did not pass bootstrap safeguards.');
+            assert(S.requested == 300 && S.accepted == 300 && S.unresolved == 0, 'Incomplete bootstrap refits.');
+            assert(S.predictiveDraws == 6000, 'Expected 6000 predictive draws.');
+      - name: Check prospective and multi-series CSV exports
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3
+        with:
+          command: >-
+            cd('forecasting_odemodels code');
+            set(groot,'defaultFigureVisible','off');
+            testProspectiveForecastCSV();
+            testMultiSeriesExports();
