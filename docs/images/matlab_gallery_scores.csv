@@ -1,0 +1,9 @@
+run,seed,calibration,horizon,status,requested,accepted,retried,recovered,unresolved,predictiveDraws,coverage95_pct,WIS,baselineWindow
+nb14,1,14,10,PASS,300,300,0,0,0,6000,80,24.602347826087,NaN
+nb17,1,17,10,PASS,300,300,0,0,0,6000,80,48.5682608695652,NaN
+nb20,1,20,10,PASS,300,300,0,0,0,6000,60,329.832695652174,NaN
+lsq17,1,17,10,PASS,300,300,0,0,0,6000,20,105.162954818299,NaN
+pois17,1,17,10,PASS,300,300,0,0,0,6000,60,50.9942608695652,NaN
+fit17,1,17,0,PASS,300,300,0,0,0,6000,NaN,NaN,NaN
+flat,NaN,17,10,baseline,NaN,NaN,NaN,NaN,NaN,NaN,0,448.071677795031,7
+trend,1,17,10,baseline,NaN,NaN,NaN,NaN,NaN,NaN,100,163.821356828658,NaN
