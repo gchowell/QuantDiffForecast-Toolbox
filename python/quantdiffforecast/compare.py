@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import re
-from numbers import Integral
+from numbers import Integral, Real
 
 import numpy as np
 import pandas as pd
@@ -243,7 +243,10 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
 # ensembles
 # ---------------------------------------------------------------------------
 def ensemble_weights(weight_type1, AICcs=None, WISCs=None):
-    """-1 equal; 0/1 Akaike; 2 inverse calibration WIS; 3 softmax calibration WIS."""
+    """-1 equal, 0/1 Akaike, 2 inverse calibration WIS, 3 softmax calibration WIS.
+
+    Raw scores must already be comparable. Use run_ensemble for saved-fit checks.
+    """
     weight_type1, canonical_rule = ensemble_weight_rule(weight_type1)
     A = np.asarray([] if AICcs is None else AICcs, float).ravel()
     scores = np.asarray([] if WISCs is None else WISCs)
@@ -346,6 +349,31 @@ def linear_pool(weights, curves, probs_out=(0.5, 0.025, 0.975), clamp_nonneg=Tru
     return Qens, forecast1, curvesEns
 
 
+def _check_aicc_inputs(options, inputs, names, start, length):
+    """The joint likelihood uses all responses, regardless of the plotted series."""
+    # Every requested window begins at start. Check their union before writing any pool.
+    rows = slice(start - 1, start - 1 + length)
+    ref = inputs[0][rows]
+    count_methods = (1, 3, 4, 5)  # method 0 uses a Gaussian density even with count bootstrap noise
+    for k, (opt, data) in enumerate(zip(options, inputs)):
+        if length < 1 or len(data[rows]) != length:
+            reason = "the requested calibration rows are unavailable"
+        elif opt.params.fixI0 != options[0].params.fixI0:
+            reason = "fixI0 differs, so the fits score different initial observations"
+        elif (opt.method1 in count_methods) != (options[0].method1 in count_methods):
+            reason = "a count probability mass and a continuous density use different scales"
+        elif data.shape[1] != ref.shape[1]:
+            reason = "the fits use different numbers of response series"
+        elif not np.array_equal(data[rows], ref, equal_nan=True):
+            reason = "calibration times or response values differ across the full set of fitted series"
+        else:
+            continue
+        raise QuantDiffForecastError(
+            f"Incompatible AICc for model {k + 1} ({names[k]}) relative to model 1 "
+            f"(start {start}, window {length}): {reason}. "
+            "Refit on comparable data or select 'equal' for a common forecast target.")
+
+
 def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, forecastingperiod,
                  name_ensemble, tstart=1, tend=1, Nens=None, seed=1, plot=True, fit_index=0,
                  verbose=True):
@@ -355,6 +383,8 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
     window and horizon. fit_index selects the 0-based position of the observed
     series in every member. Returns a dict with weights, member and ensemble scores
     and the relative WIS against the flat and trend baselines.
+    Akaike weights require the same calibration times, all observed response
+    columns in the same order, the same fixI0 and a common likelihood scale.
     """
     weight_type1, canonical_rule = ensemble_weight_rule(weight_type1)
     suffix = _series_suffix(options_list, fit_index)
@@ -377,7 +407,14 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
          "relWIS_ens": np.full((nW, 2), np.nan), "relWIS_models": np.full((nW, K, 2), np.nan),
          "bootstrapStatus": [[None] * K for _ in range(nW)],
          "forecast": [None] * nW}
-    expected = [forecast_config(o, load_data(o)) for o in options_list]
+    inputs = [load_data(o) for o in options_list]
+    expected = [forecast_config(o, data) for o, data in zip(options_list, inputs)]
+    if canonical_rule == "akaike" and nW:
+        if (isinstance(tstart, (bool, np.bool_)) or not isinstance(tstart, Real)
+                or not float(tstart).is_integer() or tstart < 1):
+            raise QuantDiffForecastError("tstart must be a positive integer row number.")
+        tstart = int(tstart)
+        _check_aicc_inputs(options_list, inputs, model_names, tstart, int(cps.max()))
     for wi, W in enumerate(cps):
         S, curves, AICc, WISC = [], [], np.full(K, np.nan), np.full(K, np.nan)
         paths = _member_paths(options_list, expected, fit_index, tstart, tend, int(W), forecastingperiod)
@@ -387,6 +424,16 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
                                         f"({model_names[k]}), window {W} not found:\n  {fpath}\n"
                                         "Run run_forecasting for it first.")
             F = _load_member(fpath, expected[k], options_list[k], fit_index, tstart, forecastingperiod)
+            if canonical_rule == "akaike":
+                # Window sizes and origins share a configuration digest. Verify the saved slice.
+                observed = inputs[k][tstart - 1:tstart - 1 + W]
+                saved = F.get("AICcs")
+                if (saved is None or saved.ndim != 2 or not len(saved) or saved.shape[1] < 2
+                        or saved[-1, 0] != tstart
+                        or not np.array_equal(F["data1"], observed, equal_nan=True)):
+                    raise QuantDiffForecastError(
+                        f"Incompatible AICc for model {k + 1} ({model_names[k]}): saved calibration "
+                        f"data or origin differ from start {tstart}, window {W}. Regenerate this forecast.")
             R["bootstrapStatus"][wi][k] = F["meta"]["bootstrapStatus"]
             S.append(F)
             curves.append(np.maximum(F["forecast2"], 0))
@@ -396,17 +443,17 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
         Ms = [c.shape[1] for c in curves]
         if len({c.shape[0] for c in curves}) != 1:
             raise ValueError("run_ensemble:grid - Members have different forecast lengths.")
-        weights1, winfo = ensemble_weights(weight_type1, AICc, WISC)
-        R["weights"][wi] = weights1
-        R["rule"] = winfo["rule"]
-        NensW = min(Ms) if Nens is None else Nens
-        Qens, forecast1, curvesEns = linear_pool(weights1, curves, LEVELS_Q, Nens=NensW, seed=seed)
         data1 = S[0]["data1"][:, [0, fit_index + 1]]
         datalatest = S[0]["datalatest"][:, [0, fit_index + 1]]
         for k in range(1, K):
             if not np.array_equal(S[k]["datalatest"][:, [0, fit_index + 1]], datalatest, equal_nan=True):
                 raise ValueError(f"run_ensemble:data - Model {k + 1} ({model_names[k]}) was fitted "
                                  "to different data than model 1.")
+        weights1, winfo = ensemble_weights(weight_type1, AICc, WISC)
+        R["weights"][wi] = weights1
+        R["rule"] = winfo["rule"]
+        NensW = min(Ms) if Nens is None else Nens
+        Qens, forecast1, curvesEns = linear_pool(weights1, curves, LEVELS_Q, Nens=NensW, seed=seed)
         nCalib = data1.shape[0]
         perfC_e, perfF_e = scores_from_quantiles(Qens, LEVELS_Q, datalatest, nCalib, forecastingperiod)
         R["performanceC_ens"][wi] = perfC_e

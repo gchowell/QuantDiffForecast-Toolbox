@@ -23,6 +23,14 @@ pip install -e ".[test]"
 python -m pytest -q
 ```
 
+## Changes in 2.5.1
+
+`q.run_ensemble` checks all fitted observations before it computes Akaike weights (`"akaike"`, `1` or `0`). Calibration times, response columns in the same order and `params.fixI0` must agree. Selecting a single `fit_index` still uses the joint AICc. Different model states can represent the same observed response. Check the meaning and units of each column.
+
+Methods 1, 3, 4 and 5 use count probabilities. Methods 0 and 6 use continuous densities. The fitting method determines the likelihood scale even if the bootstrap uses a different distribution. Mixing these scales raises `QuantDiffForecastError`. Refit on a common basis or choose `"equal"` for a shared forecast target. The numeric helper `q.ensemble_weights` assumes that its caller has already checked comparability.
+
+Rerun earlier Akaike ensembles with the updated runner. Compatible v2.5.0 forecasts can be reused. See the [validation guide](../docs/validation-2.5.1.md).
+
 ## Changes in 2.5.0
 
 - A model parameter is estimated when its `fixed` entry is zero and `UB > LB`. The same rule applies to AICc, bootstrap residual degrees of freedom and profile checks. If a free parameter reaches a bound it still counts. Inspect `opts.params.free_model` for the current model mask.

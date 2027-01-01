@@ -2,9 +2,9 @@
 
 QuantDiffForecast fits ordinary differential equation (ODE) models to one or more observed time series in MATLAB. It estimates parameters, generates short-term forecasts with prediction intervals, and evaluates forecasts against held-out observations. The quick start uses daily influenza counts from San Francisco in 1918. A second example fits reported COVID-19 cases in Spain. You can use your own model by specifying its equations and how each observed series relates to a model state.
 
-**Version 2.5.0** · [Changelog](CHANGELOG.md) · [Validation results](#validation-results) · [Upgrading from an earlier version](#outputs)
+**Version 2.5.1** · [Changelog](CHANGELOG.md) · [Validation results](#validation-results) · [Upgrading from an earlier version](#outputs)
 
-Version 2.5.0 corrects the parameter count for equal bounds, preserves model scores when the baseline is unavailable and checks count data before fitting and evaluation.
+Version 2.5.1 checks that models use comparable likelihoods and observations before assigning [Akaike ensemble weights](#baselines-and-forecast-ensembles).
 
 [Quick start](#quick-start) · [Bootstrap safeguards](#bootstrap-safeguards) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
@@ -264,6 +264,12 @@ disp(E.relWIS_ens)   % relative WIS against the flat and trend baselines
 
 The bundled pooling function combines member predictive distributions for the same series, window and horizon. It computes ensemble scores from the exact quantiles of the weighted empirical distribution. Weight codes are `-1` for equal weights, `0` or `1` for Akaike weights, `2` for inverse calibration WIS and `3` for softmax calibration WIS. [Ensemble runner](forecasting_odemodels%20code/run_ensemble.m) · [Pooling function](forecasting_odemodels%20code/getensemble_linearpool_from_curves.m) · [Weight definitions](forecasting_odemodels%20code/ensembleWeights.m)
 
+**When can I use Akaike weights?** Each member must score the same data. The runner compares the calibration times and every observed column in the same order, including columns outside the selected forecast series. It also checks the saved calibration window and the start row of its AICc. Models may have different equations, numbers of parameters and state indices. Confirm that the observed columns have the same meaning and units in every model.
+
+- Use the same `params.fixI0` for every member. In a 17-day window with one response, fixing the first value gives 16 scored observations. Estimating that value gives 17. AICc differences across these fits cannot be used to weight the forecasts.
+- Compare count probability masses (methods 1, 3, 4 and 5) with other count probabilities, or continuous densities (methods 0 and 6) with other densities. Method 0 uses a Gaussian likelihood even when `dist1` specifies count noise for the bootstrap.
+- An incompatible comparison stops with `QuantDiffForecast:IncompatibleAICc`. Refit the members on a common basis, or select `'equal'` explicitly if they forecast the same target. The low-level `ensembleWeights` function takes numbers alone, so its caller must check comparability.
+
 The ensemble runner accepts numeric codes or rule names. Use `equal` (−1), `akaike` (1, with 0 as a legacy alias), `inverse_calibration_wis` (2), or `softmax_calibration_wis` (3). For selected members with calibration scores `s`, code 2 normalizes `1/s` and code 3 normalizes `exp(-s/median(s))`. Both require one finite, strictly positive calibration WIS per member. Each origin uses its own calibration window. Each `ensemble-weights*.csv` lists the member, weight code, rule, normalized weight, AICc, and calibration WIS. An unavailable calibration score is recorded as NaN for rules that use other inputs. The pool retains every draw when member draw counts differ. Earlier QuantDiffForecast versions could substitute equal weights when a calibration WIS was invalid. Select `equal` explicitly to obtain equal weights.
 
 ## Profile likelihood
@@ -391,11 +397,13 @@ The named quick-start options and the default forecast options enable parallel l
 
 An explicitly fixed model parameter and one fixed in advance by equal bounds both contribute zero to the parameter count. An estimate that reaches one end of a nonzero interval still counts. The same rule governs the calibration-length check, AICc, profile likelihood and residual degrees of freedom. In a Gaussian bootstrap the variance is $\mathrm{SSE}/(n_{\mathrm{eff}}-p)$, where $p$ counts fitted model parameters and estimated initial states. AICc counts an additional variance parameter.
 
-For $s$ observed series and $W$ rows per series, the effective sample size is $s(W-1)$ when initial observations are pinned and $sW$ when the initial values are estimated. The corrected Akaike information criterion (AICc) requires at least $k+2$ informative observations for $k$ estimated quantities. The quick start has 16 informative observations and two estimated quantities (β and α). Least-squares AICc includes one Gaussian variance regardless of bootstrap noise. Method 6 uses the Laplace likelihood and counts its scale. With `fixI0 = 1`, the first observation of each fitted series sets its starting value. Fitting, profile likelihood and bootstrap refits score the subsequent observations. With `fixI0 = 0`, they score every observation, including the first. Count-likelihood AICc restores the log-factorial constants for exactly the scored observations. Compare AICc values for the same responses, calibration rows and initial-value treatment. [Optimizer](forecasting_odemodels%20code/fit_model.m) · [AICc](forecasting_odemodels%20code/getAICc.m) · [Effective sample size](forecasting_odemodels%20code/quantdiffEffectiveN.m)
+For $s$ observed series and $W$ rows per series, the effective sample size is $s(W-1)$ when initial observations are pinned and $sW$ when the initial values are estimated. The corrected Akaike information criterion (AICc) requires at least $k+2$ informative observations for $k$ estimated quantities. The quick start has 16 informative observations and two estimated quantities (β and α). Least-squares AICc includes one Gaussian variance regardless of bootstrap noise. Method 6 uses the Laplace likelihood and counts its scale. With `fixI0 = 1`, the first observation of each fitted series sets its starting value. Fitting, profile likelihood and bootstrap refits score the subsequent observations. With `fixI0 = 0`, they score every observation, including the first. Count-likelihood AICc restores the log-factorial constants for exactly the scored observations. Compare AICc values for the same responses, calibration rows, initial-value treatment and likelihood scale. [Optimizer](forecasting_odemodels%20code/fit_model.m) · [AICc](forecasting_odemodels%20code/getAICc.m) · [Effective sample size](forecasting_odemodels%20code/quantdiffEffectiveN.m)
 
 </details>
 
 ## Outputs
+
+**Upgrading to 2.5.1.** Run `run_ensemble` again for earlier Akaike ensembles. You can reuse compatible v2.5.0 member forecasts. Existing ensemble files remain on disk if a new comparison is rejected.
 
 **Upgrading to 2.5.0.** If any model parameter has `fixed = 0` and identical lower and upper bounds, regenerate its fits, bootstrap runs and forecasts. Comparisons and ensembles check the updated configuration for those models. Other valid 2.4.0 forecasts can be rescored. Run the comparison again to obtain the paired WIS and sample sizes. If upgrading from before 2.4.0, regenerate fits, forecasts and recovery replicates to include configuration version 3 and the bootstrap audit. Preserve earlier results in a separate folder.
 
@@ -527,6 +535,8 @@ Every figure in this section was generated with conditional fitting in release 2
 </details>
 
 ## Validation results
+
+For **v2.5.1**, all 204 Python tests and 20 GNU Octave 7.3 test functions passed locally. Native MATLAB validation is pending. See the [v2.5.1 validation guide](docs/validation-2.5.1.md) for the AICc compatibility tests and commands.
 
 The following checks passed for **v2.5.0**. The [validation guide](docs/validation-2.5.0.md) includes the commands and numerical results.
 

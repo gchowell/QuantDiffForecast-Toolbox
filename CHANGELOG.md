@@ -4,6 +4,22 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v2.5.1 (2027-01-01)
+
+### Fixed
+
+- MATLAB and Python now check that Akaike ensemble weights compare the same calibration times, all response columns in the same order, and the same treatment of the initial observations. The saved calibration slice and AICc origin must match the requested window.
+- The ensemble runner rejects comparisons between count probability masses and continuous densities. It uses the fitting method, including Gaussian least squares for method 0, independently of the bootstrap noise.
+- These checks apply to `akaike`, `1` and legacy `0`. Compatible weights and the equal and WIS rules keep their existing formulas.
+
+### Testing
+
+- Added [AICc integration checks](docs/validation-2.5.1.md) to the regression workflow. With plots disabled, the ensemble runner skips drawing figure trajectories and retains the baseline draw count. Octave can export the ensemble's numeric tables with Tablicious.
+
+### Upgrading
+
+Rebuild earlier Akaike ensembles with `run_ensemble`. Compatible saved member forecasts from v2.5.0 can be reused. For rejected comparisons, refit the members on a common basis or explicitly choose equal weights when the forecast target is shared.
+
 ## v2.5.0 (2026-12-31)
 
 ### Fixed
