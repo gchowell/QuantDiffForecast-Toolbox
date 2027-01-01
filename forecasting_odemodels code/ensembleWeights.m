@@ -14,7 +14,8 @@ function [weights1, info] = ensembleWeights(weight_type1, AICcs, WISCs)
 %                     normalised; scaled by the median of the selected scores
 %   AICcs, WISCs  1-by-K vectors (AICc of the point fit; mean WIS over the
 %                 calibration window) for the K models; the one not needed by
-%                 weight_type1 may be [].
+%                 weight_type1 may be []. Raw scores must already be comparable.
+%                 Use run_ensemble for saved-fit compatibility checks.
 %
 %   Guarantees: weights are nonnegative, sum to 1, and are non-increasing in the
 %   score (a lower AICc or WIS never gets a smaller weight). Non-finite or

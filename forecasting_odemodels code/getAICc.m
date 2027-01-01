@@ -2,8 +2,8 @@ function [AICc,part1,part2,numparams]=getAICc(method1,dist1,params_num,fixI0,fva
 % Optional 7th input fvalAdjust (count likelihoods, method1 = 1, 3, 4, 5): amount
 % added to fval so that fval + fvalAdjust is the complete negative log-likelihood
 % of the n observations, including the sum(log(y!)) term the fitting objective
-% leaves out (see quantdiffAICcCountAdjustment). It makes the AICc of these methods
-% comparable with methods 0 and 6, whose formulas below are complete likelihoods.
+% leaves out (see quantdiffAICcCountAdjustment). Compare these probability masses only
+% with count likelihoods on the same observations. Methods 0 and 6 use densities.
 % Omitted or empty -> 0, the former behaviour. Ignored for methods 0 and 6.
 
 if nargin < 7 || isempty(fvalAdjust)
