@@ -32,6 +32,8 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 %                         to run Run_Forecasting_ODEModel for each model)
 %     modelNames          cell of K display names
 %     weight_type1        -1 equal | 0/1 Akaike | 2 inverse WIS | 3 softmax WIS
+%                         Akaike weights require common times, all observed series
+%                         in the same order, fixI0 and likelihood scale.
 %     calibrationperiods1 vector of window sizes already run
 %     forecastingperiod1  forecast horizon already run
 %     name_ensemble       label used in output file names
@@ -98,6 +100,10 @@ needVars = {'forecast2', 'AICcs', 'MAECSS', 'MSECSS', 'PICSS', 'WISCSS', 'MAEFSS
             'timevect1', 'timevect2', 'timevect_all', 'data_all', 'data1', 'datalatest', 'forecastingperiod'};
 
 [members,selection] = qdfForecastMembers(optionsHandles,fitIdx,basePath);
+useAkaike = strcmp(weightRule,'akaike');
+if useAkaike && nW > 0
+    checkAICcInputs(members,modelNames,tstart1,max(calibrationperiods1(:)));
+end
 R.series = selection;
 R.bootstrapStatus = cell(nW,K);
 fitIdx = R.series.position;
@@ -123,6 +129,17 @@ for w = 1:nW
         if ~isempty(missing)
             error('run_ensemble:vars', '%s lacks variables %s (written by an older runner?).', fname, strjoin(missing, ', '));
         end
+        if useAkaike
+            % All windows share a configuration. Also verify the saved slice.
+            rows = tstart1:(tstart1+windowsize1-1);
+            if isempty(S{k}.AICcs) || size(S{k}.AICcs,2) < 2 || ...
+                    S{k}.AICcs(end,1) ~= tstart1 || ~isequaln(S{k}.data1,member.data(rows,:))
+                error('QuantDiffForecast:IncompatibleAICc', ...
+                    ['Incompatible AICc for model %d (%s). Saved calibration data or origin ' ...
+                     'differ from start %d, window %d. Regenerate this forecast.'], ...
+                     k,modelNames{k},tstart1,windowsize1);
+            end
+        end
         quantdiffCheckNegativeData(member.method, S{k}.datalatest, 1:size(S{k}.data1,1), ...
             mfilename, params_INP.fixI0, forecastingperiod1, tstart1-1);
         curves{k} = max(S{k}.forecast2, 0);                % the per-variable slice saved with this file (forecast_model12 stacks ALL fitted variables)
@@ -147,6 +164,13 @@ for w = 1:nW
     if any(T ~= T(1))
         error('run_ensemble:grid', 'Members have different forecast lengths (%s); same window and horizon required.', mat2str(T));
     end
+    data1 = S{1}.data1(:, [1 fitIdx+1]); datalatest = S{1}.datalatest(:, [1 fitIdx+1]);   % [time, fitted variable fitIdx]
+    for k = 2:K
+        if ~isequaln(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
+            error('run_ensemble:data', 'Model %d (%s) was fitted to different data than model 1; members must share the observed series.', k, modelNames{k});
+        end
+    end
+
     % Weights: larger for the better model (see ensembleWeights).
     [weights1, winfo] = ensembleWeights(weight_type1, AICc, WISC);
     R.weights(w, :) = weights1; R.rule = winfo.rule;
@@ -160,15 +184,12 @@ for w = 1:nW
     % per member and about 5% with 400.)
     levelsQ = [0.01 0.025 0.05:0.05:0.95 0.975 0.99];
     NensW = Nens; if isempty(NensW), NensW = min(cellfun(@(c) size(c,2),curves)); end
+    % The exact scores need no random trajectories. Retain NensW for baselines.
+    plotDraws = NensW;
+    if ~doPlot, plotDraws = 0; end
     [Qens, forecast1, ~, ~, curvesEns] = getensemble_linearpool_from_curves(weights1, curves{:}, ...
-        'ProbsOut', levelsQ, 'Nens', NensW, 'Seed', seed);
+        'ProbsOut', levelsQ, 'Nens', plotDraws, 'Seed', seed);
 
-    data1 = S{1}.data1(:, [1 fitIdx+1]); datalatest = S{1}.datalatest(:, [1 fitIdx+1]);   % [time, fitted variable fitIdx]
-    for k = 2:K
-        if ~isequaln(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
-            error('run_ensemble:data', 'Model %d (%s) was fitted to different data than model 1; members must share the observed series.', k, modelNames{k});
-        end
-    end
     nCalib = size(data1, 1);
     [perfC_e, perfF_e] = computeScoresFromQuantiles(Qens, levelsQ, datalatest, nCalib, forecastingperiod1);
     hasF = ~isempty(perfF_e) && size(datalatest,1) > nCalib;
@@ -199,15 +220,15 @@ for w = 1:nW
     Tf = array2table(forecastdata, 'VariableNames', {'time', 'data', 'median', 'LB', 'UB'});
     modelMedian = qdfPooledModelMedian(S,weights1,size(forecastdata,1));
     Tf = addForecastMedians(Tf,modelMedian,false);
-    writetable(Tf, fullfile(outputDir, strcat('Forecast', suffix)));
+    writeEnsembleTable(Tf, fullfile(outputDir, strcat('Forecast', suffix)));
     qNames = arrayfun(@(p) sprintf('Q_%.3f',p),levelsQ,'UniformOutput',false);
-    writetable(array2table(Qens,'VariableNames',qNames),fullfile(outputDir,strcat('quantile',suffix)));
+    writeEnsembleTable(array2table(Qens,'VariableNames',qNames),fullfile(outputDir,strcat('quantile',suffix)));
 
     writeEnsembleWeights(fullfile(outputDir,strcat('ensemble-weights',suffix)),modelNames,weight_type1,weights1,AICc,WISC);
 
     Tc = array2table([windowsize1 R.performanceC_ens(w, :) weights1], ...
         'VariableNames', [{'Calibrationperiod', 'MAE', 'MSE', 'Coverage 95%PI', 'WIS'} strcat('w_', matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(cellstr(modelNames))))]);
-    writetable(Tc, fullfile(outputDir, strcat('performance-calibration', suffix)));
+    writeEnsembleTable(Tc, fullfile(outputDir, strcat('performance-calibration', suffix)));
 
     if hasF
         % Score both baselines against the same held-out targets.
@@ -246,7 +267,7 @@ for w = 1:nW
         truth = qdfForecastTruth(datalatest,nCalib,forecastingperiod1);
         Tfp.WIS_at_lead = wisFromQuantiles(Qens(rows,:),truth,levelsQ);
         Tfp.WIS_through_lead = perfF_e(:,5);
-        writetable(Tfp, fullfile(outputDir, strcat('performance-forecasting', suffix)));
+        writeEnsembleTable(Tfp, fullfile(outputDir, strcat('performance-forecasting', suffix)));
     end
 
     if doPlot
@@ -271,6 +292,52 @@ for w = 1:nW
 end
 
 save(fullfile(outputDir, strcat('performancemetrics-', name_ensemble, '-weight_type1-', num2str(weight_type1), '-', caddisease1, '-', datatype1, R.series.suffix, '.mat')), 'R', '-mat');
+end
+
+
+function checkAICcInputs(members,names,first,W)
+% All windows share an origin. Check their union before writing any pool.
+% AICc uses every fitted response, even when FitIndex selects just one.
+validateattributes(first,{'numeric'},{'positive','scalar','integer'},'run_ensemble','tstart');
+ref = members{1};
+rows = first:(first+W-1);
+countMethods = [1 3 4 5];  % method 0 is Gaussian regardless of bootstrap noise
+for k = 1:numel(members)
+    m = members{k};
+    if first < 1 || W < 1 || first+W-1 > size(m.data,1)
+        reason = 'the requested calibration rows are unavailable';
+    elseif m.params.fixI0 ~= ref.params.fixI0
+        reason = 'fixI0 differs, so the fits score different initial observations';
+    elseif ismember(m.method,countMethods) ~= ismember(ref.method,countMethods)
+        reason = 'a count probability mass and a continuous density use different scales';
+    elseif size(m.data,2) ~= size(ref.data,2)
+        reason = 'the fits use different numbers of response series';
+    elseif ~isequaln(m.data(rows,:),ref.data(rows,:))
+        reason = 'calibration times or response values differ across the full set of fitted series';
+    else
+        continue
+    end
+    error('QuantDiffForecast:IncompatibleAICc', ...
+        ['Incompatible AICc for model %d (%s) relative to model 1 (start %d, window %d). ' ...
+         'Reason: %s. Refit on comparable data or select ''equal'' for a common forecast target.'], ...
+         k,names{k},first,W,reason);
+end
+end
+
+
+function writeEnsembleTable(T,path)
+% Tablicious provides numeric tables in Octave but lacks writetable.
+if ~exist('OCTAVE_VERSION','builtin')
+    writetable(T,path);
+    return
+end
+fid = fopen(path,'wt');
+if fid < 0, error('run_ensemble:open','Could not open %s',path); end
+closeFile = onCleanup(@() fclose(fid)); %#ok<NASGU>
+fprintf(fid,'%s\n',strjoin(T.Properties.VariableNames,','));
+values = table2array(T);
+fmt = [repmat('%.17g,',1,size(values,2)-1) '%.17g\n'];
+fprintf(fid,fmt,values.');
 end
 
 
