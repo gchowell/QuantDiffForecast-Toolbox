@@ -2,9 +2,11 @@
 
 QuantDiffForecast fits ordinary differential equation (ODE) models to one or more observed time series in MATLAB. It estimates parameters, generates short-term forecasts with prediction intervals, and evaluates forecasts against held-out observations. The quick start uses daily influenza counts from San Francisco in 1918. A second example fits reported COVID-19 cases in Spain. You can use your own model by specifying its equations and how each observed series relates to a model state.
 
-**Version 2.5.1** · [Changelog](CHANGELOG.md) · [Validation results](#validation-results) · [Upgrading from an earlier version](#outputs)
+**Latest release [v2.5.1](https://github.com/gchowell/QuantDiffForecast-Toolbox/releases/tag/v2.5.1)** · [Changelog](CHANGELOG.md) · [Validation results](#validation-results) · [Upgrading from an earlier version](#outputs)
 
 Version 2.5.1 checks that models use comparable likelihoods and observations before assigning [Akaike ensemble weights](#baselines-and-forecast-ensembles).
+
+**MATLAB examples on `main`.** Download the current branch for the updated defaults, [figures and scores](#example-visualizations). These changes came after the v2.5.1 release. The default MATLAB forecast now requests 300 bootstrap datasets. Python’s `options_forecast()` still requests 100. The named negative-binomial quick start requests 300 in both languages.
 
 [Quick start](#quick-start) · [Bootstrap safeguards](#bootstrap-safeguards) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
@@ -97,9 +99,9 @@ Run_Fit_ODEModel(fitOptions, 1, 1, 17);
 plotFit_ODEModel(fitOptions, 1, 1, 17);
 ```
 
-To inspect trajectories before fitting, use `plotODEModel(fitOptions)`. Both named quick-start options use method 3, 300 bootstrap datasets and `numstartpoints = 10`. Their starting values and lower bounds for β differ. Calling a runner **without arguments** selects a different options file. The default fit uses method 3 (negative-binomial likelihood) and 300 bootstrap datasets. The default forecast uses method 3 and 100 bootstrap datasets. The default fit used Poisson likelihood through version 2.2.0. [Named fit options](forecasting_odemodels%20code/options_fit_SEIR_flu1918_dist1_3.m) · [Default fit](forecasting_odemodels%20code/options_fit.m) · [Default forecast](forecasting_odemodels%20code/options_forecast.m)
+To inspect trajectories before fitting, use `plotODEModel(fitOptions)`. With no arguments, each MATLAB runner uses the same settings as its corresponding quick start. Both use negative-binomial likelihood (method 3), 300 bootstrap datasets and `numstartpoints = 10`. The fit and forecast use different starting values and lower bounds for β. [Named fit options](forecasting_odemodels%20code/options_fit_SEIR_flu1918_dist1_3.m) · [Default fit](forecasting_odemodels%20code/options_fit.m) · [Default forecast](forecasting_odemodels%20code/options_forecast.m)
 
-The Spain example fits reported cases using an SEIR model with an unreported infectious compartment. To fit the first 60 observations with a negative-binomial likelihood, run `Run_Fit_ODEModel(@options_fit_SEIR_unreported_covid_spain_dist1_3, 1, 1, 60)`. A Poisson fit is also provided. [Spain data](forecasting_odemodels%20code/input/curve-cases-covid-spain.txt) · [Negative-binomial options](forecasting_odemodels%20code/options_fit_SEIR_unreported_covid_spain_dist1_3.m) · [Poisson options](forecasting_odemodels%20code/options_fit_SEIR_unreported_covid_spain_dist1_1.m)
+The Spain example fits reported cases using an SEIR model with an unreported infectious compartment. Both MATLAB presets use the first 60 observations and 20 optimizer starts. Run `Run_Fit_ODEModel(@options_fit_SEIR_unreported_covid_spain_dist1_3, 1, 1, 60)` for the negative-binomial fit. A Poisson fit is also provided. [Spain data](forecasting_odemodels%20code/input/curve-cases-covid-spain.txt) · [Negative-binomial options](forecasting_odemodels%20code/options_fit_SEIR_unreported_covid_spain_dist1_3.m) · [Poisson options](forecasting_odemodels%20code/options_fit_SEIR_unreported_covid_spain_dist1_1.m)
 
 ## Bootstrap safeguards
 
@@ -166,7 +168,7 @@ For a count likelihood, a predicted mean of zero makes a zero observation certai
 
 ## Rolling windows and forecast horizons
 
-`tstart1` and `tend1` are the first and last **window-start row indices**, inclusive. To forecast from three successive origins, run the following from the code folder.
+`tstart1` and `tend1` are the first and last **window-start row indices**, inclusive. The MATLAB preset below uses three successive windows by default. To run just the first window, change the third argument from 3 to 1 in both calls.
 
 ```matlab
 opts = @options_forecast_SEIR_flu1918_IC;
@@ -222,6 +224,8 @@ disp(R.summary)   % all shared targets
 
 The following scores describe the earlier release, which included the fixed first count in the likelihood. Regenerating the forecasts with conditional fitting can change the numerical results. On this series neither initialization wins at every origin. The window-specific model fits the calibration rows more closely, yet from the 14- and 17-observation origins it forecasts worse than the quick-start model. From the 17-observation origin, its mean WIS over the ten held-out days is about 280, against 49 for the quick-start model, and its 95% prediction intervals contain none of the ten counts, against seven. From the 20-observation origin the ranking reverses, with a mean WIS of about 150 against 320. Averaged over the three origins, its mean WIS is about 181 against 132. A closer fit to the calibration rows does not imply a better forecast, and one origin is not enough to rank models.
 
+Run [`R = qdfExampleComparisons()`](forecasting_odemodels%20code/qdfExampleComparisons.m) in MATLAB to compare the two initializations at all three origins. At the 17-observation origin it also compares Gaussian, Poisson and negative-binomial forecasts and combines the two count forecasts using four weighting rules.
+
 Comparisons and ensembles check the saved settings, input data, selected series and bootstrap audit before reusing a forecast. A missing single-window forecast can be generated with the run option. Rerun the forecast explicitly if its configuration differs or its bootstrap audit is missing or invalid. Preserve a historical run under a separate output location before replacing it. By default, `'Run', false` requires saved files. Give each model configuration a distinct `model.name` when changing settings, such as the bootstrap count, that do not appear in filenames. For files from a rolling run such as `Run_Forecasting_ODEModel(opts, 1, 3, 17, 10)`, use `[1 17; 2 17; 3 17]` and `'Tend', 3` to match the saved filenames. For multiple observed series, `'FitIndex', 2` selects the second fitted series.
 
 `R.perHorizon` has one row per model, origin and target. `R.byHorizon` averages over origins for each lead, and `R.summary` averages over targets with finite WIS for every model. Missing baseline intervals leave those scores intact. Summary coverage still requires all requested observations.
@@ -250,7 +254,7 @@ baselineDraws = baselineForecast(calib, 10, 'flat', 200, [], [], 7);
 relativeWIS = scores.WIS(end) / baselineWIS(end, 2)
 ```
 
-This uses the quick-start `scores` table and the same ten held-out counts. Substitute `'trend'` to compare with the trend baseline.
+This uses the quick-start `scores` table and the same ten held-out counts. To match the gallery’s trend baseline, replace the `baselineDraws` assignment with `baselineDraws = baselineForecast(calib, 10, 'trend', 6000, 1)` and rerun the last two lines.
 
 </details>
 
@@ -403,6 +407,8 @@ For $s$ observed series and $W$ rows per series, the effective sample size is $s
 
 ## Outputs
 
+**Using the updated MATLAB examples.** Archive previous results first. Older and current settings can share filenames. If you saved a default forecast with 100 bootstrap datasets or a Poisson forecast with 200, rerun it with the current 300 before rebuilding comparisons or ensembles.
+
 **Upgrading to 2.5.1.** Run `run_ensemble` again for earlier Akaike ensembles. You can reuse compatible v2.5.0 member forecasts. Existing ensemble files remain on disk if a new comparison is rejected.
 
 **Upgrading to 2.5.0.** If any model parameter has `fixed = 0` and identical lower and upper bounds, regenerate its fits, bootstrap runs and forecasts. Comparisons and ensembles check the updated configuration for those models. Other valid 2.4.0 forecasts can be rescored. Run the comparison again to obtain the paired WIS and sample sizes. If upgrading from before 2.4.0, regenerate fits, forecasts and recovery replicates to include configuration version 3 and the bootstrap audit. Preserve earlier results in a separate folder.
@@ -492,7 +498,12 @@ The first four figures show an example fit to the 1918 San Francisco influenza s
   </tr>
 </table>
 
-Every figure in this section was generated with conditional fitting in release 2.1.0 and seed 1, and the numbers in the captions come from that run. The next four figures use the shipped 1918 options and the same input series. From the code folder, run `make_readme_figures(true)` to regenerate all eleven figures of this section. It recomputes five forecasts, one fit without forecasting and one profile likelihood, saves the plotter displays and the four comparisons to `docs/images/`, and lists the files it updated. Its console summary gives coverage and WIS for the new run. Values may differ from the historical captions. Calling `make_readme_figures` without an argument checks saved forecasts before reuse and rebuilds forecast summaries from verified MAT files. [Figure script](forecasting_odemodels%20code/make_readme_figures.m)
+The [MATLAB gallery scores](docs/images/matlab_gallery_scores.csv) record five forecasts and one fit without forecasting. All six runs used seed 1 and accepted all 300 refits. Each produced 6,000 predictive draws. Each forecast uses ten held-out days to calculate coverage and the mean weighted interval score (WIS).
+
+To reproduce the gallery, save open figures and archive any earlier outputs you want to keep. Both commands close figures and replace matching example results in `output/`. Run either command from the MATLAB code folder.
+
+- [`qdfRunRegressionAndFigures()`](forecasting_odemodels%20code/qdfRunRegressionAndFigures.m) runs the MATLAB regressions first. If they pass, it writes the eleven figures and the score CSV to `output/gallery/` for review.
+- [`make_readme_figures(true)`](forecasting_odemodels%20code/make_readme_figures.m) fits the models again, computes the profile likelihood and writes the figures and score CSV directly to `docs/images/`.
 
 <p align="center">
   <img src="docs/images/forecast_by_calibration_length.png" alt="Ten-day SEIR forecasts from the first 14, 17 and 20 observations with 50% and 95% prediction intervals" width="100%"><br>
@@ -508,7 +519,7 @@ Every figure in this section was generated with conditional fitting in release 2
   <tr>
     <td width="62%" align="center">
       <img src="docs/images/baseline_comparison.png" alt="SEIR forecast compared with the flat and trend baselines, with weighted interval score by forecast horizon" width="100%"><br>
-      <sub>At lead h, each curve shows mean WIS over leads 1 through h. Over all ten days the SEIR-to-baseline WIS ratios are 0.29 for trend and 0.11 for the historical <code>flat_legacy</code> baseline (<a href="#baselines-and-forecast-ensembles">baselines</a>)</sub>
+      <sub>At lead h, each curve shows mean WIS over leads 1 through h. Over ten days, the SEIR-to-baseline WIS ratio is 0.30 for the trend baseline and 0.11 for the flat baseline based on the seven-day mean (<a href="#baselines-and-forecast-ensembles">baselines</a>)</sub>
     </td>
     <td width="38%" align="center">
       <img src="docs/images/profile_likelihood_beta.png" alt="Profile likelihood of the transmission rate with the 95% threshold and interval" width="100%"><br>
@@ -528,13 +539,15 @@ Every figure in this section was generated with conditional fitting in release 2
 
 ![Example state-variable trajectories and uncertainty summaries](docs/images/stateVars.png)
 
-**Forecast performance.** Scores for the 17-observation quick-start forecast. Each point summarizes leads 1 through h, so the last point of each curve equals row 10 of `performance-forecasting-*.csv`. The 95% coverage curve ends at 80% (8 of 10 days) and mean WIS over the ten days is 46.69. [Forecast plotter](forecasting_odemodels%20code/plotForecast_ODEModel.m)
+**Forecast performance.** Scores for the 17-observation quick-start forecast. Each point summarizes leads 1 through h, so the last point of each curve equals row 10 of `performance-forecasting-*.csv`. The 95% prediction intervals cover 8 of 10 days (80%). Mean WIS over the ten days is 48.57. [Forecast plotter](forecasting_odemodels%20code/plotForecast_ODEModel.m)
 
 ![Cumulative MAE, MSE, 95% prediction interval coverage and WIS for the 17-observation quick-start forecast](docs/images/forecastingPerformance.png)
 
 </details>
 
 ## Validation results
+
+**MATLAB example update.** [GitHub Actions run #13](https://github.com/gchowell/QuantDiffForecast-Toolbox/actions/runs/53203474331) passed on MATLAB R2024a, GNU Octave 7.3 and Python 3.12 for commit `a6906d3`. The separate check of all 22 example presets passed locally in GNU Octave 7.3. The [gallery scores](docs/images/matlab_gallery_scores.csv) come from the MATLAB figure run.
 
 **v2.5.1** passed all three jobs in [GitHub Actions run #9](https://github.com/gchowell/QuantDiffForecast-Toolbox/actions/runs/53146870218) on January 1, 2027. MATLAB R2024a and GNU Octave 7.3 both passed the AICc compatibility check. The full Python 3.12 suite also passed. Local testing covered 204 Python tests and 20 Octave test functions. See the [v2.5.1 validation guide](docs/validation-2.5.1.md) for the AICc compatibility tests and commands.
 
@@ -553,6 +566,7 @@ The following checks passed for **v2.5.0**. The [validation guide](docs/validati
 
 | Task or symptom | Command or remedy |
 | --- | --- |
+| Check the 22 MATLAB example presets | Run [`qdfTestExampleDefaults()`](forecasting_odemodels%20code/qdfTestExampleDefaults.m) in MATLAB or Octave to check settings and bootstrap safeguards without fitting models. |
 | Check bootstrap retries and exclusions | Run `qdfTestBootstrap1918('controlled')` and `qdfTestBootstrap1918('forecast')`. See the [expected results](#check-the-1918-influenza-example). |
 | Check input validation | `qdfSmokeTest([7 8])` checks that unsupported methods and negative count observations are caught. |
 | Exercise the main workflows | `qdfSmokeTest()` runs the first eight tests. `qdfSmokeTest2()` adds ten checks, including multiple series and rolling windows. `qdfSmokeTest3(1:3)` covers recovery plotting, a fit with three free model parameters and a profile of κ. `qdfSmokeTest3(4)` fits and plots the bundled Spain under-reporting example using the first 60 observations. |
