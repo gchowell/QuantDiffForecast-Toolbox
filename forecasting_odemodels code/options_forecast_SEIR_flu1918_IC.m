@@ -32,6 +32,7 @@ function [cadfilename1,caddisease,datatype, dist1, numstartpoints,B, model, para
 %    windowsize1, tstart1, tend1, printscreen1] = options_forecast_SEIR_flu1918_IC;
 %
 % Typical runs
+%   Run_Forecasting_ODEModel(@options_forecast_SEIR_flu1918_IC);  % three starts
 %   Run_Forecasting_ODEModel(@options_forecast_SEIR_flu1918_IC, 1, 1, 17, 10);     % first window
 %   Run_Forecasting_ODEModel(@options_forecast_SEIR_flu1918_IC, 21, 21, 17, 10);   % window that starts at row 21
 %
@@ -266,6 +267,6 @@ windowsize1=17;  % moving window size
 
 tstart1=1; % time point for the start of rolling window analysis
 
-tend1=1;  %time point for the end of the rolling window analysis
+tend1=3;  % fit rows 1-17, 2-18 and 3-19 with window-specific states
 
 printscreen1=1;

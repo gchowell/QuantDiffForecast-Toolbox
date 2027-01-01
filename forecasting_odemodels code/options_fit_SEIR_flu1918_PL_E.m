@@ -137,7 +137,7 @@ method1 = 1; % Parameter estimation method:
 % 5 - MLE Negative Binomial (VAR = mean + alpha * mean^d)
 % 6 - Sum of Absolute Deviations (SAD), Laplace distribution
 
-dist1 = 3; % Error structure type:
+dist1 = 1; % Error structure type:
 % 0 - Normal distribution (method1 = 0)
 % 1 - Poisson error structure (method1 = 0 or method1 = 1)
 % 2 - Negative Binomial (VAR = factor1 * mean, empirically estimated)

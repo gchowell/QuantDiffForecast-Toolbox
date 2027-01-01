@@ -106,7 +106,7 @@ vars.fit_diff=1; % boolean variable to indicate if the derivative of model's fit
 % <========================== Parameters of the rolling window analysis =========================>
 % <==================================================================================>
 
-windowsize1=17;  % moving window size
+windowsize1=60;  % first 60 observations, as in the Spain tutorial
 
 tstart1=1; % time point for the start of rolling window analysis
 

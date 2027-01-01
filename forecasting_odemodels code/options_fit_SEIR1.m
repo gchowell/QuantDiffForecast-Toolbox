@@ -24,9 +24,9 @@ global method1 % Parameter estimation method
 % N=100000 and initial state [N-5 0 5 0 5] (the values in params.initial and
 % vars.initial below), with Poisson noise on the daily increments of C after the
 % first point. A fit should return beta close to 0.6 (R_0 = beta/gamma = 1.8).
-% The series peaks near row 66; the default window uses the first 17 rows, where
-% counts are small, so try a longer window as well, e.g.
-%   Run_Fit_ODEModel(@options_fit_SEIR1, 1, 1, 40)
+% The default uses 40 rows before the peak near row 66. For a shorter
+% comparison with the early, low-count period, run
+%   Run_Fit_ODEModel(@options_fit_SEIR1, 1, 1, 17)
 
 cadfilename1='curve-SEIR-simulated-poisson'; % Name of the data file containing the incidence curve
 
@@ -72,7 +72,7 @@ end
 
 numstartpoints=10; % Number of initial guesses for optimization procedure using MultiStart
 
-B=100; % number of bootstrap realizations to characterize parameter uncertainty
+B=300; % number of bootstrap realizations to characterize parameter uncertainty
 
 % <==============================================================================>
 % <============================== ODE model =====================================>
@@ -115,7 +115,7 @@ vars.fit_diff=1; % boolean variable to indicate if the derivative of model's fit
 % <========================== Parameters of the rolling window analysis =========================>
 % <==================================================================================>
 
-windowsize1=17;  % moving window size
+windowsize1=40;  % moving window size
 
 tstart1=1; % time point for the start of rolling window analysis
 

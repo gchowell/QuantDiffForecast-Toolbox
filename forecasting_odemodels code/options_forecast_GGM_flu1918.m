@@ -19,7 +19,7 @@ global method1 % Parameter estimation method
 % The first column corresponds to time index: 0,1,2, ... and the second
 % column corresponds to the observed time series data.
 
-cadfilename1='curve-flu1918SF.txt'
+cadfilename1='curve-flu1918SF.txt';
 
 caddisease='1918 Flu'; % string indicating the name of the disease related to the time series data
 

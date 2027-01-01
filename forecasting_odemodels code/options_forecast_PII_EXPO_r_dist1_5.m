@@ -47,7 +47,7 @@ method1=5; % Type of estimation method
 % MLE (Neg Binomial)=5, with VAR=mean+alpha*mean^d;
 % SAD (sum of absolute deviations) = 6.
 
-dist1=3; % Error structure used to SIMULATE the data and to bootstrap. See below:
+dist1=5; % Error structure used to SIMULATE the data and to bootstrap. See below:
 
 %dist1=0; % Normal distribution to model error structure (method1=0)
 %dist1=1; % Poisson error structure (method1=0 OR method1=1)

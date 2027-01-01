@@ -1,11 +1,14 @@
-function make_readme_figures(rerun)
-%MAKE_README_FIGURES  Generate every example figure shown in README.md.
+function make_readme_figures(rerun, destination)
+%MAKE_README_FIGURES  Regenerate the eleven MATLAB gallery figures.
 %
 %   make_readme_figures          run what is missing, then draw and save the figures
-%   make_readme_figures(true)    discard the cached results and rerun everything
+%   make_readme_figures(true)    refit all models and rebuild the MATLAB gallery
+%   make_readme_figures(true, fullfile(pwd,'output','gallery'))  preview elsewhere
 %
 %   Place this file in 'forecasting_odemodels code' and run it with that folder
-%   on the MATLAB path. It writes eleven PNG files to <repository>/docs/images.
+%   on the MATLAB path. The default image destination is <repository>/docs/images.
+%   Fits and scores still use the toolbox output folder. Archive older results
+%   first. A preview changes only the destination for the images and summary.
 %
 %   Seven are the toolbox's own displays, saved from the plotters:
 %
@@ -32,18 +35,16 @@ function make_readme_figures(rerun)
 %
 %   The script calls the shipped options files unchanged (five forecast runs,
 %   one fit without forecasting and one profile), so the runs use the bootstrap
-%   settings in those files. Results are summarized into
-%   output/readme_figures_cache.mat after every run; a second call only redraws
-%   the figures, using the cache and the runs saved in output/. The runners and
-%   plotters call "close all", so each plotter's figures are saved and closed
-%   before the next call, and the comparison figures are drawn last. A plotter
-%   figure that cannot be produced is reported in the summary at the end and
-%   does not stop the other figures.
+%   settings in those files. Reuse checks saved fits against current inputs.
+%   The profile is cached separately with its configuration and data. The
+%   runners close all figures. All eleven images are staged before copying.
+%   Output includes the three-method comparison and four count ensembles.
 %
 %   Data: daily influenza counts, San Francisco 1918 (input/curve-flu1918SF.txt).
 
 if nargin < 1 || isempty(rerun), rerun = false; end
-t0 = now;      % files in docs/images written after this time count as updated
+oldRng = rng;
+restoreRng = onCleanup(@() rng(oldRng)); %#ok<NASGU>
 
 % <============================================================================>
 % <=========================== Settings =======================================>
@@ -75,9 +76,14 @@ if isempty(codeDir)
     error('make_readme_figures:path', ...
         'Run_Forecasting_ODEModel is not on the MATLAB path. Add ''forecasting_odemodels code'' to the path first.');
 end
-imgDir = fullfile(fileparts(codeDir), 'docs', 'images');
+if nargin < 2 || isempty(destination)
+    destination = fullfile(fileparts(codeDir), 'docs', 'images');
+end
 outDir = fullfile(codeDir, 'output');
-if ~exist(imgDir, 'dir'), mkdir(imgDir); end
+if ~isfolder(destination), mkdir(destination); end
+imgDir = tempname(destination);
+mkdir(imgDir);
+cleanStage = onCleanup(@() rmdir(imgDir,'s')); %#ok<NASGU>
 if ~exist(outDir, 'dir'), mkdir(outDir); end
 cacheFile = fullfile(outDir, 'readme_figures_cache.mat');
 
@@ -87,12 +93,20 @@ data = load(fullfile(codeDir, 'input', 'curve-flu1918SF.txt'));
 % <=========================== Runs (cached) ==================================>
 % <============================================================================>
 
+fitOpts = @options_fit_SEIR_flu1918_dist1_3;
+fcOpts = @options_forecast_SEIR_flu1918_dist1_3;
+fitMember = qdfForecastMembers({fitOpts},1,codeDir);
+plOpts = struct('paramIndex',1,'alpha',0.05,'numstartpoints',3,'printscreen',0);
+profileKey = struct('config',fitMember{1}.config,'data',data,'window',W0, ...
+    'options',plOpts,'seed',seed,'source',fileread(which('Run_ProfileLikelihood_ODEModel')));
 R = struct();
 PLres = [];
 if ~rerun && exist(cacheFile, 'file') == 2
     S = load(cacheFile);
     if isfield(S, 'R'),     R = S.R;         end
-    if isfield(S, 'PLres'), PLres = S.PLres; end
+    if isfield(S,'profileKey') && isequaln(profileKey,S.profileKey) && isfield(S,'PLres')
+        PLres = S.PLres;
+    end
 end
 
 for k = 1:size(runs, 1)
@@ -107,26 +121,36 @@ for k = 1:size(runs, 1)
     % Recompute it from the validated MAT, even when a previous cache exists.
     members = qdfForecastMembers({runs{k,2}},1,codeDir);
     [issued,status] = qdfLoadForecastMember(file,members{1},'forecast2','data1');
+    checkStatus(status,tag);
+    if ~isequaln(issued.data1,data(1:runs{k,3},:))
+        error('make_readme_figures:calibration','Mismatched calibration data for %s.',tag);
+    end
     R.(tag) = summarizeDraws(issued.forecast2,issued.data1,data,H);
     R.(tag).bootstrapStatus = status;
-    save(cacheFile, 'R', 'PLres');
+    save(cacheFile, 'R', 'PLres', 'profileKey');
 end
 
 if isempty(PLres)
     fprintf('\n===== make_readme_figures: profile likelihood of beta =====\n');
     rng(seed, 'twister');
-    plOpts = struct('paramIndex', 1, 'alpha', 0.05, 'numstartpoints', 3, 'printscreen', 0);
     PL = Run_ProfileLikelihood_ODEModel(@options_fit_SEIR_flu1918_dist1_3, 1, W0, plOpts);
     p = PL.param(1);
     PLres = struct('theta', p.theta, 'D', p.D, 'mle', p.mle, 'CI', p.CI, ...
         'threshold', PL.threshold, 'alpha', PL.alpha, 'status', p.status);
-    save(cacheFile, 'R', 'PLres');
+    save(cacheFile, 'R', 'PLres', 'profileKey');
 end
 
-% Baselines on the quick-start targets: no fitting, deterministic for a given seed.
+if ~strcmp(PLres.status,'finite interval') || ~all(isfinite(PLres.CI))
+    error('make_readme_figures:profile','Inspect the beta profile before publication (%s).',PLres.status);
+end
+
+% Reuse the audited runs for the comparison tables and the four count pools.
+qdfExampleComparisons('gallery');
 calib0 = data(1:W0, :);
-Bflat  = summarizeDraws(baselineForecast(calib0, H, 'flat_legacy',  6000, 1), calib0, data, H);
-Btrend = summarizeDraws(baselineForecast(calib0, H, 'trend', 6000, 1), calib0, data, H);
+[~,~,~,~,~,~,~,fcParams] = fcOpts();
+flatWindow = qdfBaselineWindow(fcParams);
+Bflat = summarizeDraws(baselineForecast(calib0,H,'flat',200,[],[],flatWindow),calib0,data,H);
+Btrend = summarizeDraws(baselineForecast(calib0,H,'trend',6000,seed),calib0,data,H);
 
 % <============================================================================>
 % <============== Toolbox displays: figures drawn by the plotters =============>
@@ -135,47 +159,32 @@ Btrend = summarizeDraws(baselineForecast(calib0, H, 'trend', 6000, 1), calib0, d
 % closed before the next plotter is called. The figures are identified by their
 % axis labels, not by figure number. Sizes are in pixels.
 
-fitOpts = @options_fit_SEIR_flu1918_dist1_3;        % plotFit_ODEModel and plotODEModel need fit-type options
-fcOpts  = @options_forecast_SEIR_flu1918_dist1_3;   % the 'nb17' run above
-
 % Fit without forecasting: model_fit, parameters, R0, stateVars
-try
-    fitFile = fullfile(outDir, savedRunName(fitOpts, W0, 0));
-    if rerun || ~isfile(fitFile)
-        fprintf('\n===== make_readme_figures: fit without forecasting =====\n');
-        rng(seed, 'twister');
-        Run_Fit_ODEModel(fitOpts, 1, 1, W0);
-    end
-    plotFit_ODEModel(fitOpts, 1, 1, W0);
-    saveDisplay(findDisplay('YLabel', '(t)', []),          [845 575],  fullfile(imgDir, 'model_fit.png'));
-    saveDisplay(findDisplay('YLabel', 'Frequency', false), [1210 528], fullfile(imgDir, 'parameters.png'));
-    saveDisplay(findDisplay('YLabel', 'Frequency', true),  [808 545],  fullfile(imgDir, 'R0.png'));
-    saveDisplay(findall(groot, 'Type', 'figure', 'Number', 500), [1193 487], fullfile(imgDir, 'stateVars.png'));
-catch ME
-    if startsWith(ME.identifier,'QuantDiffForecast:'), rethrow(ME); end
-    warning('make_readme_figures:fitDisplays', 'The fit plotter figures were not completed: %s', ME.message);
+fitFile = fullfile(outDir, savedRunName(fitOpts, W0, 0));
+if rerun || ~isfile(fitFile)
+    fprintf('\n===== make_readme_figures: fit without forecasting =====\n');
+    rng(seed, 'twister');
+    Run_Fit_ODEModel(fitOpts, 1, 1, W0);
 end
+[~,fitStatus] = qdfLoadForecastMember(fitFile,fitMember{1},'data1');
+checkStatus(fitStatus,'fit17');
+plotFit_ODEModel(fitOpts, 1, 1, W0);
+saveDisplay(findDisplay('YLabel', '(t)', []),          [845 575],  fullfile(imgDir, 'model_fit.png'));
+saveDisplay(findDisplay('YLabel', 'Frequency', false), [1210 528], fullfile(imgDir, 'parameters.png'));
+saveDisplay(findDisplay('YLabel', 'Frequency', true),  [808 545],  fullfile(imgDir, 'R0.png'));
+saveDisplay(findall(groot, 'Type', 'figure', 'Number', 500), [1193 487], fullfile(imgDir, 'stateVars.png'));
 close all
 
 % Quick-start forecast: forecast, forecastingPerformance
-try
-    plotForecast_ODEModel(fcOpts, 1, 1, W0, H);
-    saveDisplay(findDisplay('YLabel', '(t)', []), [808 494],  fullfile(imgDir, 'forecast.png'));
-    saveDisplay(findDisplay('YLabel', 'WIS', []), [1185 897], fullfile(imgDir, 'forecastingPerformance.png'));
-catch ME
-    if startsWith(ME.identifier,'QuantDiffForecast:'), rethrow(ME); end
-    warning('make_readme_figures:forecastDisplays', 'The forecast plotter figures were not completed: %s', ME.message);
-end
+plotForecast_ODEModel(fcOpts, 1, 1, W0, H);
+saveDisplay(findDisplay('YLabel', '(t)', []), [808 494],  fullfile(imgDir, 'forecast.png'));
+saveDisplay(findDisplay('YLabel', 'WIS', []), [1185 897], fullfile(imgDir, 'forecastingPerformance.png'));
 close all
 
 % Trajectories before fitting: model_solutions (random parameter draws, so seeded)
-try
-    rng(seed, 'twister');
-    plotODEModel(fitOpts);
-    saveDisplay(findDisplay('Title', 'zoomed', []), [1174 658], fullfile(imgDir, 'model_solutions.png'));
-catch ME
-    warning('make_readme_figures:explorationDisplay', 'The model exploration figure was not completed: %s', ME.message);
-end
+rng(seed, 'twister');
+plotODEModel(fitOpts,W0);
+saveDisplay(findDisplay('Title', 'zoomed', []), [1174 658], fullfile(imgDir, 'model_solutions.png'));
 
 close all
 
@@ -195,7 +204,7 @@ for k = 1:numel(tags)
     h = forecastPanel(ax, s, blue, gray, dark);
     xlim(ax, [data(1, 1) - 0.5, data(lastRow, 1) + 0.5]);
     ylim(ax, [0 ytop]);
-    title(ax, {sprintf('Calibration: days %g-%g', s.time(1), s.time(s.W)), scoreLine(s)}, 'FontWeight', 'normal');
+    title(ax, {sprintf('Calibration on days %g-%g', s.time(1), s.time(s.W)), scoreLine(s)}, 'FontWeight', 'normal');
     xlabel(ax, 'Time (days)');
     if k == 1
         ylabel(ax, 'New cases per day');
@@ -203,7 +212,7 @@ for k = 1:numel(tags)
             'Location', 'northwest', 'Box', 'off');
     end
 end
-title(tl, sprintf('SEIR model, negative-binomial likelihood: %d-day forecasts from three calibration lengths', H), 'FontSize', 13);
+title(tl, sprintf('SEIR model with negative-binomial likelihood, %d-day forecasts from three calibration lengths', H), 'FontSize', 13);
 saveFigure(fig, fullfile(imgDir, 'forecast_by_calibration_length.png'));
 
 % <============================================================================>
@@ -244,7 +253,7 @@ M = R.nb17;
 f = (W0 + 1):(W0 + H);                 % held-out rows
 members = {M, Btrend, Bflat};
 cols    = {blue, orange, gray};
-names   = {'SEIR model', 'Trend baseline', 'Flat baseline'};
+names   = {'SEIR model','Trend baseline',sprintf('Flat (%d-day mean)',flatWindow)};
 
 fig = figure('Color', 'white', 'Position', [60 60 1100 430]);
 tl = tiledlayout(fig, 1, 2, 'Padding', 'compact', 'TileSpacing', 'compact');
@@ -284,7 +293,7 @@ xlabel(ax, 'Forecast horizon h (days)');
 ylabel(ax, 'Mean WIS over leads 1 to h (log scale)');
 relTrend = M.wis(end) / Btrend.wis(end);
 relFlat  = M.wis(end) / Bflat.wis(end);
-title(ax, sprintf('Relative WIS at h = %d: %.2f vs trend, %.2f vs flat', H, relTrend, relFlat), 'FontWeight', 'normal');
+title(ax, sprintf('Relative WIS at h = %d, %.2f vs trend, %.2f vs flat', H, relTrend, relFlat), 'FontWeight', 'normal');
 legend(ax, hw, names, 'Location', 'northwest', 'Box', 'off');
 
 title(tl, sprintf('SEIR forecast against parameter-free baselines (first %d observations)', W0), 'FontSize', 13);
@@ -317,7 +326,7 @@ level = 100 * (1 - PLres.alpha);
 title(ax, {sprintf('Profile likelihood of \\beta, first %d observations', W0), ...
     sprintf('MLE %.3g, %.0f%% interval [%.3g, %.3g]', PLres.mle, level, PLres.CI(1), PLres.CI(2))}, ...
     'FontWeight', 'normal', 'Interpreter', 'tex');
-text(ax, 0.98, 0.95, sprintf('dashed line: \\chi^2_1(%.2f) = %.2f', 1 - PLres.alpha, PLres.threshold), ...
+text(ax, 0.98, 0.95, sprintf('Dashed line at \\chi^2_1(%.2f) = %.2f', 1 - PLres.alpha, PLres.threshold), ...
     'Units', 'normalized', 'HorizontalAlignment', 'right', 'VerticalAlignment', 'top', ...
     'FontSize', 10, 'Interpreter', 'tex');
 saveFigure(fig, fullfile(imgDir, 'profile_likelihood_beta.png'));
@@ -342,26 +351,59 @@ readmeFigures = {'model_fit.png', 'forecast.png', 'parameters.png', 'R0.png', ..
     'forecast_by_calibration_length.png', 'noise_model_comparison.png', ...
     'baseline_comparison.png', 'profile_likelihood_beta.png', ...
     'model_solutions.png', 'stateVars.png', 'forecastingPerformance.png'};
-fprintf('\n%-38s %s\n', 'README figure', 'this call');
-nUpdated = 0;
 for k = 1:numel(readmeFigures)
-    info = dir(fullfile(imgDir, readmeFigures{k}));
-    updated = ~isempty(info) && info(1).datenum >= t0 - 2/86400;
-    nUpdated = nUpdated + updated;
-    if updated, status = 'updated'; else, status = 'NOT updated'; end
-    fprintf('%-38s %s\n', readmeFigures{k}, status);
-end
-fprintf('\n%d of %d figures saved in %s\n', nUpdated, numel(readmeFigures), imgDir);
-if nUpdated < numel(readmeFigures)
-    warning('make_readme_figures:incomplete', ...
-        '%d README figure(s) were not updated; see the warnings above.', numel(readmeFigures) - nUpdated);
+    file = fullfile(imgDir,readmeFigures{k});
+    if ~isfile(file)
+        error('make_readme_figures:incomplete','Missing %s. No gallery images copied.',readmeFigures{k});
+    end
+    imfinfo(file);  % reject empty or unreadable output before copying any images
 end
 
+% Include the accepted counts alongside the values used for captions.
+tags = [runs(:,1); {'fit17';'flat';'trend'}];
+T = table(tags,'VariableNames',{'run'});
+% No RNG identity is recorded in the saved member configuration.
+% Avoid assigning seed 1 to preexisting fits of unknown provenance.
+T.seed = nan(height(T),1);
+if rerun, T.seed(1:end-2) = seed; end
+T.seed(end) = seed;  % trend only, the flat baseline is deterministic
+T.calibration = [cell2mat(runs(:,3));W0;W0;W0];
+T.horizon = [repmat(H,size(runs,1),1);0;H;H];
+T.status = repmat({'baseline'},height(T),1);
+for key = {'requested','accepted','retried','recovered','unresolved','predictiveDraws','coverage95_pct','WIS'}
+    T.(key{1}) = nan(height(T),1);
+end
+for k = 1:size(runs,1)+1
+    status = fitStatus;
+    if k <= size(runs,1)
+        summary = R.(tags{k});
+        status = summary.bootstrapStatus;
+        T.coverage95_pct(k) = summary.coverage;
+        T.WIS(k) = summary.wis(end);
+    end
+    T.status{k} = status.status;
+    for key = {'requested','accepted','retried','recovered','unresolved','predictiveDraws'}
+        T.(key{1})(k) = status.(key{1});
+    end
+end
+T.coverage95_pct(end-1:end) = [Bflat.coverage;Btrend.coverage];
+T.WIS(end-1:end) = [Bflat.wis(end);Btrend.wis(end)];
+T.baselineWindow = nan(height(T),1);
+T.baselineWindow(end-1) = flatWindow;
+disp(T)
+writetable(T,fullfile(imgDir,'matlab_gallery_scores.csv'));
+for name = [readmeFigures, {'matlab_gallery_scores.csv'}]
+    copyfile(fullfile(imgDir,name{1}),fullfile(destination,name{1}));
+end
+fprintf('\nAll %d figures and matlab_gallery_scores.csv saved in %s\n',numel(readmeFigures),destination);
 end
 
-% <============================================================================>
-% <=========================== Local functions ================================>
-% <============================================================================>
+function checkStatus(s,tag)
+if ~any(strcmp(s.status,{'PASS','PASS WITH WARNING'}))
+    error('make_readme_figures:review','Inspect the bootstrap for %s (%s) before plotting.',tag,s.status);
+end
+fprintf('%s  %s  %d/%d accepted, %d draws\n',tag,s.status,s.accepted,s.requested,s.predictiveDraws);
+end
 
 function s = summarizeDraws(draws, calib, data, H)
 % Quantiles, WIS by horizon and 95% PI coverage of a (W+H) x Ndraws matrix of
@@ -415,13 +457,12 @@ txt = sprintf('95%% PI coverage %.0f%%, WIS %.1f (held-out days)', s.coverage, s
 end
 
 function ytop = commonTop(R, tags, maxObs)
-% Shared upper y-limit: the largest 95% bound across panels, capped at 2.5 times
-% the largest plotted observation so one wide interval does not flatten the rest.
+% Keep every upper prediction limit visible on the shared scale.
 top = 0;
 for k = 1:numel(tags)
     top = max(top, max(R.(tags{k}).hi95));
 end
-ytop = 1.1 * max(maxObs, min(top, 2.5 * maxObs));
+ytop = 1.1 * max(maxObs, top);
 end
 
 function name = savedRunName(optionsHandle, W, H)
@@ -465,12 +506,10 @@ end
 end
 
 function saveDisplay(fig, sizePx, file)
-% Give a plotter figure a fixed size and save it. A missing figure is reported
-% and leaves the existing file unchanged.
+% Give a plotter figure a fixed size and save it in the staging folder.
 if isempty(fig) || ~isgraphics(fig(1))
-    warning('make_readme_figures:displayNotFound', ...
+    error('make_readme_figures:displayNotFound', ...
         'The figure for %s was not found among the open figures; the file was not updated.', file);
-    return
 end
 fig = fig(1);
 try

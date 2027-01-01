@@ -179,9 +179,9 @@ model.name='SEIR model';   % string indicating the name of the ODE model
 
 params.num=4; % number of model parameters
 params.label={'\beta','\kappa','\gamma','N'};  % list of symbols to refer to the model parameters
-params.LB=[0 0 0 20]; % lower bound values of the parameter estimates
+params.LB=[0.001 0 0 20]; % lower bound values of the parameter estimates
 params.UB=[10 2 2 1000000]; % upper bound values of the parameter estimates
-params.initial=[0.6 1/1.9 1/4.1 550000]; % initial parameter values/guesses
+params.initial=[0.76 1/1.9 1/4.1 550000]; % initial parameter values/guesses
 params.fixed=[0 1 1 1]; % Boolean vector to indicate any parameters that should remain fixed (1) to initial values indicated in params.initial. Otherwise the parameter is estimated (0).
 params.fixI0=1; % Boolean variable indicating if the initial value of the fitting variable is fixed according to the first observation in the time series (1). Otherwise, it will be estimated along with other parameters (0).
 params.baselineWindow = 7; % daily observations
@@ -195,7 +195,7 @@ params.extra0=[]; % optional constants passed into the model function (empty if 
 % All optional; see the header of fit_model.m. The optimizer searches only the
 % estimated parameters, each rescaled to [0,1] by its bounds.
 
-params.logscale=false; % search in log10 of positive-bounded parameters (recommended when an estimated parameter spans several orders of magnitude, e.g. K, N or alpha in methods 3-5)
+params.logscale=true; % search in log10 of positive-bounded parameters (recommended when an estimated parameter spans several orders of magnitude, e.g. K, N or alpha in methods 3-5)
 params.optimOptions=[]; % fmincon overrides, e.g. struct('StepTolerance',1e-8,'FunctionTolerance',1e-8,'FiniteDifferenceStepSize',1e-5); [] keeps the toolbox defaults
 params.useParallel=true; % run the MultiStart local solves on a parallel pool (Parallel Computing Toolbox); falls back to serial if no pool is available
 params.polish=true; % Nelder-Mead polish of the MultiStart solution when the gradient test below says it is not stationary

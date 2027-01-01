@@ -176,6 +176,14 @@ params.UB = [10, 2, 2, 1000000];                 % Upper bounds for parameter es
 params.initial = [0.6, 1/1.9, 1/4.1, 550000];    % Initial guesses for parameter values
 params.fixed = [0, 1, 1, 1];                     % Boolean vector to fix parameters (1) or estimate (0)
 params.fixI0 = 1;                                % Fix initial value of fitting variable to first observation (1 = yes, 0 = no)
+
+% The runner already applies these safeguards. Uncomment to override in a
+% separately named analysis. Adding fields changes the saved configuration.
+% params.bootstrapMinAcceptance = 0.95;    % withhold results below this
+% params.bootstrapReviewThreshold = 0.99;  % review below this, if released
+% params.conditionBootstrapOnFirst = false; % resample row 1 when fixI0 = 0
+% With fixI0 = 1 the first observation always stays fixed.
+
 params.composite = @R0s;                         % Function to estimate composite parameter (e.g., R_0)
 params.composite_name = 'R_0';                   % Name of the composite parameter
 params.extra0 = [];                              % Placeholder for additional parameters
