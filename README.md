@@ -6,7 +6,7 @@ QuantDiffForecast fits ordinary differential equation (ODE) models to one or mor
 
 Version 2.5.1 checks that models use comparable likelihoods and observations before assigning [Akaike ensemble weights](#baselines-and-forecast-ensembles).
 
-**MATLAB examples on `main`.** Download the current branch for the updated defaults, [figures and scores](#example-visualizations). These changes came after the v2.5.1 release. The default MATLAB forecast now requests 300 bootstrap datasets. Python’s `options_forecast()` still requests 100. The named negative-binomial quick start requests 300 in both languages.
+**Example defaults on `main`.** MATLAB and Python now share all 22 example presets. Both default forecasts use the negative-binomial model with 300 bootstrap datasets. These changes and the updated [MATLAB figures and scores](#example-visualizations) came after the v2.5.1 release. [Python presets](python/README.md#example-defaults)
 
 [Quick start](#quick-start) · [Bootstrap safeguards](#bootstrap-safeguards) · [Use your own data](#using-your-own-data) · [Forecast evaluation](#read-a-forecast-score) · [Compare forecasts](#compare-models-across-forecast-origins) · [Initial conditions](#initial-conditions-for-each-window) · [Profile likelihood](#profile-likelihood) · [Parameter recovery](#practical-identifiability-simulations) · [Output files](#outputs) · [Figures](#example-visualizations) · [Published tutorial](https://doi.org/10.1002/sim.10036) · [Video tutorial](https://www.youtube.com/watch?v=eyyX63H12sY&t=41s)
 
@@ -407,7 +407,7 @@ For $s$ observed series and $W$ rows per series, the effective sample size is $s
 
 ## Outputs
 
-**Using the updated MATLAB examples.** Archive previous results first. Older and current settings can share filenames. If you saved a default forecast with 100 bootstrap datasets or a Poisson forecast with 200, rerun it with the current 300 before rebuilding comparisons or ensembles.
+**Using the updated examples in MATLAB or Python.** Archive previous results first. Older and current settings can share filenames. If you saved a default forecast with 100 bootstrap datasets or a Poisson forecast with 200, rerun it with the current 300 before rebuilding comparisons or ensembles.
 
 **Upgrading to 2.5.1.** Run `run_ensemble` again for earlier Akaike ensembles. You can reuse compatible v2.5.0 member forecasts. Existing ensemble files remain on disk if a new comparison is rejected.
 
@@ -566,7 +566,7 @@ The following checks passed for **v2.5.0**. The [validation guide](docs/validati
 
 | Task or symptom | Command or remedy |
 | --- | --- |
-| Check the 22 MATLAB example presets | Run [`qdfTestExampleDefaults()`](forecasting_odemodels%20code/qdfTestExampleDefaults.m) in MATLAB or Octave to check settings and bootstrap safeguards without fitting models. |
+| Check all 22 example presets | Run [`qdfTestExampleDefaults()`](forecasting_odemodels%20code/qdfTestExampleDefaults.m) in MATLAB or Octave. From the Python directory, run [`python -m pytest -q tests/test_example_defaults.py`](python/tests/test_example_defaults.py). |
 | Check bootstrap retries and exclusions | Run `qdfTestBootstrap1918('controlled')` and `qdfTestBootstrap1918('forecast')`. See the [expected results](#check-the-1918-influenza-example). |
 | Check input validation | `qdfSmokeTest([7 8])` checks that unsupported methods and negative count observations are caught. |
 | Exercise the main workflows | `qdfSmokeTest()` runs the first eight tests. `qdfSmokeTest2()` adds ten checks, including multiple series and rolling windows. `qdfSmokeTest3(1:3)` covers recovery plotting, a fit with three free model parameters and a profile of κ. `qdfSmokeTest3(4)` fits and plots the bundled Spain under-reporting example using the first 60 observations. |

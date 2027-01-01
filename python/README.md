@@ -23,6 +23,17 @@ pip install -e ".[test]"
 python -m pytest -q
 ```
 
+## Example defaults
+
+All 22 MATLAB presets have matching functions in [`quantdiffforecast.examples`](quantdiffforecast/examples/__init__.py). Each returns an independent `Options` object. The names match the MATLAB filenames without `.m`.
+
+- `options_fit()` and `options_forecast()` use the negative-binomial SEIR quick start with 17 observations, 10 optimizer starts and 300 bootstrap datasets. The forecast spans 10 days. The Gaussian and Poisson forecasts use the same bounds, starts and bootstrap count.
+- `options_forecast_SEIR_flu1918_IC()` uses windows starting at rows 1, 2 and 3. Pass `tend1=1` to `run_forecasting` for just the first window.
+- Both Spain fits use 60 observations and 20 optimizer starts. `options_fit_SEIR1()` uses the first 40 observations of the bundled simulated Poisson series.
+- The influenza profile likelihood presets B and E estimate β, κ and γ. Case C estimates β and N. Case F estimates β and the initial observed state.
+
+Archive earlier outputs before rerunning examples because some filenames are unchanged. Regenerate forecasts that used the old defaults before reusing them in comparisons or ensembles. To check the presets, run `python -m pytest -q tests/test_example_defaults.py` from this directory.
+
 ## Changes in 2.5.1
 
 `q.run_ensemble` checks all fitted observations before it computes Akaike weights (`"akaike"`, `1` or `0`). Calibration times, response columns in the same order and `params.fixI0` must agree. Selecting a single `fit_index` still uses the joint AICc. Different model states can represent the same observed response. Check the meaning and units of each column.
@@ -123,7 +134,7 @@ opts = q.Options(
     baseline_window=7)                             # daily counts: flat baseline = mean of the last 7
 ```
 
-`baseline_window` defaults to 1 (the last observation). The bundled daily examples set it to 7, like `params.baselineWindow = 7` in the MATLAB options files; without it the `WIS_baseline` and `relWIS` columns differ from the bundled quick start.
+`baseline_window` defaults to 1 (the last observation). The daily influenza forecast presets set it to 7, like `params.baselineWindow = 7` in the MATLAB options files; without it the `WIS_baseline` and `relWIS` columns differ from the bundled quick start.
 
 Map each observed column to a different state. For example, `fit_index=[2, 4], fit_diff=[0, 1]` observes the level of state 3 and increments of state 5. Pass `fit_index=1` to `compare_forecasts` or `run_ensemble` to select the second observed series. Python uses zero-based positions in code. Both languages write one-based positions in filenames, such as `series-2-fit_index-5-fit_diff-1`. Single-series filenames are unchanged.
 
@@ -258,7 +269,7 @@ It prints PASS or FAIL for 21 comparisons in three groups:
 - **Bootstrap audit.** In a returned result, `res.windows[i].bootstrap_audit` contains the summary, original fit attempts, bootstrap attempts and acceptance mask. Use `res.windows[i].fit_diagnostics` for the original fit. The saved `bootstraps-ODEModel-*.npz` files store the audit as JSON under `bootstrapAudit`.
 - **Profile likelihood**: the `simulate` option (synthetic-data experiment inside the profiler) is not ported; use `run_simulate` to create the data first.
 - **`summarize_identifiability`** reports the recovery columns of the MATLAB summary but does not check the noise sidecar files.
-- **Not ported:** the figure scripts `make_readme_figures`, `plot_PL_1918_examples` and `plotPracticalIdentifiabilityResults` (their computations are available through the functions above), the profile-likelihood option sets B, E and F (C is included as a pattern), the option sets `options_fit_SEIR1`, `options_fit_SEIR_flu1918` and `options_forecast_SEIR_flu1918`, `GetAdjustedFontSize` and `initialParams` (unused). The standalone Windows/Mac executables were removed from the repository in version 2.1.0.
+- **MATLAB-only scripts.** The figure scripts `make_readme_figures`, `plot_PL_1918_examples` and `plotPracticalIdentifiabilityResults` remain in MATLAB. Their computations are available through the Python functions above. The helpers `GetAdjustedFontSize` and `initialParams` remain MATLAB-only. The standalone Windows/Mac executables were removed in version 2.1.0.
 - **Figures** are saved as PNG and closed. Pass `show=True` to a plot function, or call `matplotlib.pyplot.show()`, for interactive windows.
 
 ## Citation and license

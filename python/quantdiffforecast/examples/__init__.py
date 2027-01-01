@@ -6,10 +6,8 @@ Copy one of these functions to configure your own analysis.
 """
 from __future__ import annotations
 
-import numpy as np
-
 from ..config import Model, Options, Params, Vars
-from ..models import EXP, GGM, R0s, R0s_SEIR, R0s_unreported, SEIR1, SEIR_unreported
+from ..models import EXP, GGM, R0s, R0s_unreported, SEIR1, SEIR_unreported
 
 _SEIR_LABELS = [r"\beta", r"\kappa", r"\gamma", "N"]
 _OPTIM = dict(logscale=True, optimOptions=None, useParallel=True, polish=True,
@@ -21,72 +19,75 @@ def _seir_vars(N, I0=4):
                 fit_index=[4], fit_diff=[1])
 
 
-def _flu(method1, dist1, B, LB, UB, initial, composite=R0s, forecast=True, name="",
-         printscreen1=True, numstartpoints=10, optimOptions=None, model_name="SEIR model"):
-    params = Params(label=_SEIR_LABELS, LB=LB, UB=UB, initial=initial, fixed=[0, 1, 1, 1],
-                    fixI0=1, composite=composite, composite_name="R_0", extra0=None,
-                    **{**_OPTIM, "optimOptions": optimOptions})
-    return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
-                   method1=method1, dist1=dist1, numstartpoints=numstartpoints, B=B,
-                   model=Model(SEIR1, model_name), params=params, vars=_seir_vars(initial[3]),
-                   windowsize1=17, tstart1=1, tend1=1, printscreen1=printscreen1,
-                   getperformance=True, forecastingperiod=10 if forecast else 0, name=name)
+def _flu(method, *, forecast, name):
+    # MATLAB uses different beta bounds and starting values for fits and forecasts.
+    lower = [0.001, 0, 0, 20] if forecast else [0.01, 0.01, 0.01, 20]
+    params = Params(label=_SEIR_LABELS, LB=lower, UB=[10, 2, 2, 1e6],
+                    initial=[0.76 if forecast else 0.6, 1 / 1.9, 1 / 4.1, 550000],
+                    fixed=[0, 1, 1, 1], fixI0=1, composite=R0s, composite_name="R_0", **_OPTIM)
+    return Options(cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
+                   method1=method, dist1=method, numstartpoints=10, B=300,
+                   model=Model(SEIR1, "SEIR model"), params=params, vars=_seir_vars(params.initial[3]),
+                   windowsize1=17, forecastingperiod=10 if forecast else 0,
+                   baseline_window=7 if forecast else 1, name=name)
 
 
 # --- default options -------------------------------------------------------
 def options_fit():
-    # Negative binomial likelihood (method 3), as in options_forecast: count data
-    # are usually more variable than a Poisson model allows, and a Poisson fit of
-    # such data gives intervals that are too narrow. The default was method 1.
-    return _flu(3, 3, 300, [0.01, 0.01, 0.01, 20], [10, 2, 2, 1e6],
-                [0.6, 1 / 1.9, 1 / 4.1, 550000], forecast=False, name="options_fit")
+    return options_fit_SEIR_flu1918_dist1_3().copy(name="options_fit")
 
 
 def options_forecast():
-    return _flu(3, 3, 100, [0.001, 0, 0.1, 550000], [10, 2, 2, 550000],
-                [0.76, 1 / 1.9, 1 / 4.1, 550000], composite=R0s_SEIR, name="options_forecast")
+    return options_forecast_SEIR_flu1918_dist1_3().copy(name="options_forecast")
+
+
+def options_fit_SEIR1():
+    """Fit the bundled simulated Poisson series with five initial infections."""
+    params = Params(label=_SEIR_LABELS, LB=[0.01, 0.01, 0.01, 20], UB=[10, 2, 2, 1e6],
+                    initial=[0.6, 1 / 2, 1 / 3, 100000], fixed=[0, 1, 1, 1],
+                    fixI0=1, composite=R0s, composite_name="R_0", **_OPTIM)
+    return Options(cadfilename1="curve-SEIR-simulated-poisson", caddisease="simulated", datatype="cases",
+                   method1=1, dist1=1, numstartpoints=10, B=300, model=Model(SEIR1, "SEIR model"),
+                   params=params, vars=_seir_vars(params.initial[3], 5), windowsize1=40,
+                   printscreen1=False, name="options_fit_SEIR1")
 
 
 # --- 1918 influenza, SEIR, quick start ---------------------------------------
 def options_fit_SEIR_flu1918_dist1_3():
-    return _flu(3, 3, 300, [0.01, 0.01, 0.01, 20], [10, 2, 2, 1e6],
-                [0.6, 1 / 1.9, 1 / 4.1, 550000], forecast=False,
-                name="options_fit_SEIR_flu1918_dist1_3")
+    return _flu(3, forecast=False, name="options_fit_SEIR_flu1918_dist1_3")
 
 
 def options_fit_SEIR_flu1918_dist1_1():
-    o = options_fit_SEIR_flu1918_dist1_3()
-    o.method1, o.dist1, o.name = 1, 1, "options_fit_SEIR_flu1918_dist1_1"
-    return o
+    return _flu(1, forecast=False, name="options_fit_SEIR_flu1918_dist1_1")
 
 
 def options_fit_SEIR_flu1918_dist1_0():
-    o = options_fit_SEIR_flu1918_dist1_3()
-    o.method1, o.dist1, o.name = 0, 0, "options_fit_SEIR_flu1918_dist1_0"
-    return o
+    return _flu(0, forecast=False, name="options_fit_SEIR_flu1918_dist1_0")
+
+
+def options_fit_SEIR_flu1918():
+    return options_fit_SEIR_flu1918_dist1_0().copy(name="options_fit_SEIR_flu1918")
 
 
 def options_forecast_SEIR_flu1918_dist1_3():
-    return _flu(3, 3, 300, [0.001, 0, 0, 20], [10, 2, 2, 1e6],
-                [0.76, 1 / 1.9, 1 / 4.1, 550000], name="options_forecast_SEIR_flu1918_dist1_3")
+    return _flu(3, forecast=True, name="options_forecast_SEIR_flu1918_dist1_3")
 
 
 def options_forecast_SEIR_flu1918_dist1_0():
-    return _flu(0, 0, 300, [0.001, 0, 0, 20], [10, 2, 2, 1e6],
-                [0.76, 1 / 1.9, 1 / 4.1, 550000], composite=R0s_SEIR,
-                name="options_forecast_SEIR_flu1918_dist1_0")
+    return _flu(0, forecast=True, name="options_forecast_SEIR_flu1918_dist1_0")
 
 
 def options_forecast_SEIR_flu1918_dist1_1():
-    return _flu(1, 1, 200, [0.001, 0, 0.1, 550000], [10, 2, 2, 550000],
-                [0.76, 1 / 1.9, 1 / 4.1, 550000], composite=R0s_SEIR,
-                optimOptions={"StepTolerance": 1e-8, "FunctionTolerance": 1e-8,
-                              "FiniteDifferenceStepSize": 1e-5},
-                name="options_forecast_SEIR_flu1918_dist1_1")
+    return _flu(1, forecast=True, name="options_forecast_SEIR_flu1918_dist1_1")
+
+
+def options_forecast_SEIR_flu1918():
+    return options_forecast_SEIR_flu1918_dist1_0().copy(
+        name="options_forecast_SEIR_flu1918", printscreen1=False)
 
 
 def options_forecast_SEIR_flu1918_IC():
-    """Window-specific initial conditions (vars.initialFcn) for rolling windows."""
+    """Three rolling windows with window-specific initial conditions."""
     params = Params(label=[r"\beta", r"\kappa", r"\gamma", "N", "I_0", "E_0"],
                     LB=[0.001, 0, 0, 20, 0.01, 0.01], UB=[10, 2, 2, 1e6, 1e5, 1e5],
                     initial=[0.76, 1 / 1.9, 1 / 4.1, 550000, 4, 4], fixed=[0, 1, 1, 1, 0, 1],
@@ -101,8 +102,16 @@ def options_forecast_SEIR_flu1918_IC():
     return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
                    method1=3, dist1=3, numstartpoints=10, B=300,
                    model=Model(SEIR1, "SEIR model IC"), params=params, vars=vars,
-                   windowsize1=17, tstart1=1, tend1=1, printscreen1=True, getperformance=True,
+                   windowsize1=17, tstart1=1, tend1=3, printscreen1=True, getperformance=True,
                    forecastingperiod=10, name="options_forecast_SEIR_flu1918_IC")
+
+
+# --- profile likelihood variants --------------------------------------------
+def options_fit_SEIR_flu1918_PL_B():
+    """Estimate beta, kappa and gamma under a negative-binomial likelihood."""
+    opts = options_fit_SEIR_flu1918_dist1_3().copy(name="options_fit_SEIR_flu1918_PL_B")
+    opts.params.fixed[:] = [0, 0, 0, 1]
+    return opts
 
 
 def options_fit_SEIR_flu1918_PL_C():
@@ -112,9 +121,22 @@ def options_fit_SEIR_flu1918_PL_C():
                     composite=R0s, composite_name="R_0")
     vars = _seir_vars(550000)
     vars.initialFcn = lambda p, x0, v: [p[3] - 4, 0, 4, 0, x0]
-    return Options(baseline_window=7, cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
+    return Options(cadfilename1="curve-flu1918SF", caddisease="1918 Flu", datatype="cases",
                    method1=3, dist1=3, numstartpoints=10, B=300, model=Model(SEIR1, "SEIR model"),
                    params=params, vars=vars, windowsize1=17, name="options_fit_SEIR_flu1918_PL_C")
+
+
+def options_fit_SEIR_flu1918_PL_E():
+    """Estimate the same three rates as case B with Poisson noise."""
+    return options_fit_SEIR_flu1918_PL_B().copy(
+        method1=1, dist1=1, name="options_fit_SEIR_flu1918_PL_E")
+
+
+def options_fit_SEIR_flu1918_PL_F():
+    """Estimate the initial observed state along with beta."""
+    opts = options_fit_SEIR_flu1918_dist1_3().copy(name="options_fit_SEIR_flu1918_PL_F")
+    opts.params.fixI0 = 0
+    return opts
 
 
 # --- phenomenological models on the 1918 series ------------------------------
@@ -147,7 +169,7 @@ def options_fit_SEIR_unreported_covid_spain_dist1_3():
     return Options(cadfilename1="curve-cases-covid-spain", caddisease="COVID-19", datatype="cases",
                    method1=3, dist1=3, numstartpoints=20, B=300,
                    model=Model(SEIR_unreported, "SEIR covid model with underreporting"),
-                   params=params, vars=vars, windowsize1=17,
+                   params=params, vars=vars, windowsize1=60,
                    name="options_fit_SEIR_unreported_covid_spain_dist1_3")
 
 
