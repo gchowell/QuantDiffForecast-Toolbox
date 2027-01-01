@@ -81,6 +81,16 @@ with TemporaryDirectory() as folder:
 
 This short regression uses ten bootstrap replicates to exercise the software. Use a larger bootstrap sample for inferential work.
 
+## GitHub Actions results
+
+On January 1, 2027, [run #9](https://github.com/gchowell/QuantDiffForecast-Toolbox/actions/runs/53146870218) passed all three jobs for the v2.5.1 release commit [`5c75c2d`](https://github.com/gchowell/QuantDiffForecast-Toolbox/commit/5c75c2d69419aa615ce6779a4c680cb8518a3993).
+
+| Environment | Verified results |
+| --- | --- |
+| [MATLAB R2024a](https://github.com/gchowell/QuantDiffForecast-Toolbox/actions/runs/53146870218/job/164577011225) | Passed the shared regression suite, including `qdfTestAICcCompatibility()`, and the fitting, forecasting, plotting, parameter recovery and CSV export checks. The 1918 influenza forecast accepted all 300 bootstrap refits and produced 6,000 predictive draws. |
+| [GNU Octave 7.3](https://github.com/gchowell/QuantDiffForecast-Toolbox/actions/runs/53146870218/job/164577011539) | Passed the shared regression suite, including `qdfTestAICcCompatibility()`, and the Octave influenza forecast. |
+| [Python 3.12](https://github.com/gchowell/QuantDiffForecast-Toolbox/actions/runs/53146870218/job/164577011605) | Passed the full Python suite, including the AICc compatibility tests. |
+
 ## Local validation
 
 The 1918 replay produced AICc values of 119.033043 for 16 informative observations and 110.641655 for 17. Weighting those numbers directly would give the second model about 98.52% of the weight. The revised runner rejected all three Akaike aliases and gave each member 50% when explicitly asked for equal weights.
@@ -90,6 +100,6 @@ The 1918 replay produced AICc values of 119.033043 for 16 informative observatio
 | Python 3.12.16 | 204 tests passed, including 11 AICc integration tests. Pytest reported 16 warnings. |
 | GNU Octave 7.3.0, Statistics 1.5.3, Tablicious 0.4.7 | 19 shared regression functions and the Octave influenza forecast passed. Both initial-value settings matched all 10 held-out dates across 16 refits each. |
 | GNU Octave 9.4.0, Statistics 1.7.3, Tablicious 0.4.7 | The focused AICc regression passed. This build lacked the SUNDIALS support required by `ode15s`, so the full suite could not complete on that build. |
-| MATLAB | The changed MATLAB files passed a static syntax check. Native MATLAB execution remains for the GitHub workflow. |
+| MATLAB | The changed MATLAB files passed a local static syntax check. See the GitHub Actions results above for the native MATLAB tests. |
 
 Python used NumPy 2.3.5, SciPy 1.17.0, pandas 2.2.3, Matplotlib 3.10.8 and joblib 1.5.3. The Octave checks run with plots disabled. The MATLAB-only optimization and graphics tests require native MATLAB and its toolboxes.

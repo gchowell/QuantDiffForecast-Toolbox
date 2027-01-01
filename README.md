@@ -536,7 +536,7 @@ Every figure in this section was generated with conditional fitting in release 2
 
 ## Validation results
 
-For **v2.5.1**, all 204 Python tests and 20 GNU Octave 7.3 test functions passed locally. Native MATLAB validation is pending. See the [v2.5.1 validation guide](docs/validation-2.5.1.md) for the AICc compatibility tests and commands.
+**v2.5.1** passed all three jobs in [GitHub Actions run #9](https://github.com/gchowell/QuantDiffForecast-Toolbox/actions/runs/53146870218) on January 1, 2027. MATLAB R2024a and GNU Octave 7.3 both passed the AICc compatibility check. The full Python 3.12 suite also passed. Local testing covered 204 Python tests and 20 Octave test functions. See the [v2.5.1 validation guide](docs/validation-2.5.1.md) for the AICc compatibility tests and commands.
 
 The following checks passed for **v2.5.0**. The [validation guide](docs/validation-2.5.0.md) includes the commands and numerical results.
 
