@@ -17,6 +17,7 @@ concurrency:
 env:
   QDF_SHARED_TESTS: >-
     rng(1,'twister');
+    qdfTestExampleDefaults();
     qdfTestFreeModelParams();
     qdfTestComparisonMasks();
     qdfTestCountValidation();
