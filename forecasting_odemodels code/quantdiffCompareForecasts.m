@@ -24,6 +24,8 @@ function R = quantdiffCompareForecasts(optionsHandles, windows, horizon, varargi
 %                  and prints the command to run.
 %     'Seed'       seed for those runs and for the baseline draws (default 1)
 %     'Aggregate'  k: score totals over blocks of k forecast steps (default 1)
+%     'BaselineDraws'  draws for trend and flat_legacy (default 6000, rounded up
+%                      to even). Empirical flat uses 200 draws.
 %     'Baseline'   'flat' (default), 'flat_legacy', 'trend' or 'none' (see baselineForecast)
 %     'FitIndex'   which fitted series to score (default 1)
 %     'Save'       true (default) -> write three CSV files to <toolbox>/output
@@ -76,12 +78,15 @@ p.addParameter('Labels', {});
 p.addParameter('Tend', []);
 p.addParameter('Run', false);
 p.addParameter('Seed', 1);
+p.addParameter('BaselineDraws', 6000, @(x) isnumeric(x) && isreal(x) && isscalar(x) && ...
+    isfinite(x) && x >= 1 && x == fix(x));
 p.addParameter('Aggregate', 1);
 p.addParameter('Baseline', 'flat');
 p.addParameter('FitIndex', 1);
 p.addParameter('Save', true);
 p.addParameter('Name', 'comparison');
 p.parse(varargin{:});
+baselineDraws = 2*ceil(double(p.Results.BaselineDraws)/2); % antithetic pairs
 labels = p.Results.Labels; tendIn = p.Results.Tend; doRun = p.Results.Run; seed = p.Results.Seed;
 agg = p.Results.Aggregate; baseType = lower(char(p.Results.Baseline)); fitIdx = p.Results.FitIndex;
 doSave = p.Results.Save; tag = char(p.Results.Name);
@@ -105,6 +110,12 @@ else
 end
 if ~any(strcmp(baseType, {'flat', 'flat_legacy', 'trend', 'none'}))
     error('quantdiffCompareForecasts:baseline', '''Baseline'' must be ''flat'', ''flat_legacy'', ''trend'' or ''none''.');
+end
+
+if strcmp(baseType,'flat')
+    baselineDraws = 200;
+elseif strcmp(baseType,'none')
+    baselineDraws = 0;
 end
 
 basePath = fileparts(mfilename('fullpath'));
@@ -166,14 +177,15 @@ for w = 1:nW
         nCmp = min(size(obs, 1), nCalib + horizon);
         if k == 1
             obsRef = obs(1:nCmp, :);
+            calibRef = calib;
             ORIGIN(w) = obs(nCalib, 1);
             baseDraws = []; targetDraws = [];
             if strcmp(baseType, 'flat')
-                [~, targetDraws, usedWindows(w)] = qdfEmpiricalTargets(calib(:,2),horizon,qdfBaselineWindow(paramsk),agg,200);
+                [~, targetDraws, usedWindows(w)] = qdfEmpiricalTargets(calib(:,2),horizon,qdfBaselineWindow(paramsk),agg,baselineDraws);
             elseif ~strcmp(baseType, 'none')
-                baseDraws = baselineForecast(calib, horizon, baseType, size(F.forecast2, 2), seed);
+                baseDraws = baselineForecast(calib, horizon, baseType, baselineDraws, seed);
             end
-        elseif nCalib ~= W || ~isequaln(obs(1:nCmp, :), obsRef)
+        elseif nCalib ~= W || ~isequaln(calib,calibRef) || ~isequaln(obs(1:nCmp, :), obsRef)
             error('quantdiffCompareForecasts:data', ...
                 '%s was fitted to different data than %s for calibration rows %d-%d; the models must share the observed series.', ...
                 labels{k}, labels{1}, tstart, tstart + W - 1);
@@ -206,6 +218,8 @@ end
 R.perHorizon = [table(cModel, 'VariableNames', {'model'}), array2table(M, 'VariableNames', ...
     {'tstart', 'windowsize', 'origin_time', 'horizon', 'observed', 'median', 'abs_error', 'sq_error', ...
      'cover50', 'cover95', 'WIS', 'WIS_log', 'WIS_baseline'})];
+R.baseline_draws = baselineDraws;
+R.perHorizon.baseline_draws = repmat(baselineDraws,height(R.perHorizon),1);
 R.perHorizon.relWIS = R.perHorizon.WIS ./ R.perHorizon.WIS_baseline;
 R.perHorizon.relWIS(R.perHorizon.WIS_baseline <= 0) = NaN;
 if strcmp(baseType,'flat')

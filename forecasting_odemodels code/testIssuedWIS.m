@@ -12,24 +12,28 @@ lower = issued(:,1:11);
 upper = issued(:,23:-1:13);
 intervals = upper-lower + (2./alpha).*(max(lower-y,0) + max(y-upper,0));
 oracle = (0.5*abs(y-issued(:,12)) + sum((alpha/2).*intervals,2))/11.5;
-assert(max(abs(oracle-[0.04;1]))<1e-12);
-assert(abs(calibration-0.04)<1e-12);
+% The first row has mass 4/5 at zero after clipping. Only p > 0.8 issues 1.
+first = (0.15 + 0.10 + 0.05 + 0.025 + 0.01)/11.5;
+expectedThrough = [first; (first+1)/2];
+assert(max(abs(oracle-[first;1]))<1e-12);
+assert(abs(calibration-first)<1e-12);
 assert(max(abs(atLead-oracle))<1e-12);
-assert(max(abs(through(:,2)-[0.04;0.52]))<1e-12);
+assert(max(abs(through(:,2)-expectedThrough))<1e-12);
 T = table((1:2)','VariableNames',{'horizon'});
 pointErrors = [0;1]; coverage = [100;0];
 T = addLeadScoreColumns(T,[pointErrors pointErrors coverage atLead], ...
     [[0;0.5] [0;0.5] [100;50] through(:,2)]);
-assert(max(abs(T.WIS_at_lead-[0.04;1]))<1e-12);
-assert(max(abs(T.WIS_through_lead-[0.04;0.52]))<1e-12);
+assert(max(abs(T.WIS_at_lead-[first;1]))<1e-12);
+assert(max(abs(T.WIS_through_lead-expectedThrough))<1e-12);
 assert(isequal(T.coverage95_pct_at_lead,[100;0]) && isequal(T.coverage95_pct_through_lead,[100;50]));
 S = quantdiffForecastScores(draws,data,1,2,'BaselineDraws',draws);
 assert(isequal(S.perHorizon.median,[0;0]) && isequal(S.perHorizon.abs_error,[0;1]));
 assert(max(abs(S.perHorizon.WIS_at_lead-oracle))<1e-12);
-assert(max(abs(S.perHorizon.WIS_baseline_through_lead-[0.04;0.52]))<1e-12);
+assert(max(abs(S.perHorizon.WIS_baseline_through_lead-expectedThrough))<1e-12);
 crossing = repmat([-4 -2 -1 3 8],2,1);
 [~,issued,levels] = computeQuantiles(data(1,:),crossing,1);
 [~,score] = computeWIS(data(1,:),data(1:2,:),crossing,1);
-assert(abs(issued(abs(levels-0.6)<1e-12)-1)<1e-12);
+assert(issued(abs(levels-0.6)<1e-12)==0);
+assert(issued(abs(levels-0.65)<1e-12)==3);
 assert(abs(score(1,2)-2*mean((1-levels).*issued))<1e-12);
 end

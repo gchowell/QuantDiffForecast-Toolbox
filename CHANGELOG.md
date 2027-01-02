@@ -4,6 +4,18 @@ Versions follow the tags of this repository. Entries list what changed for a use
 
 One version number covers the MATLAB toolbox and the Python package. It is recorded in [`CITATION.cff`](CITATION.cff), `python/pyproject.toml` and `quantdiffforecast.__version__`. Any change that can alter fitted numbers, intervals or scores gets a new version.
 
+## v2.5.2 (unreleased)
+
+### Fixed
+
+- MATLAB and Python use 6,000 draws by default for the simulated trend and legacy flat baselines. Set `BaselineDraws` or `baseline_draws` to override this count. Odd counts round up to even. The empirical flat baseline keeps 200 draws. Member order and the figure sample size no longer set the baseline sample size.
+- Predictive quantiles, including the issued median, use the inverse empirical CDF for individual models, baselines and linear pools. Each member retains its full weight regardless of its number of draws. Parameter and latent-state intervals are unchanged.
+- Both ensemble runners recompute calibration WIS from saved predictive draws before assigning weights. Rerun comparisons and ensembles to refresh previously exported results. Compatible saved draws can be reused.
+
+### Testing
+
+- Added regression tests for order and plot sample size, tied quantile boundaries, identical predictive distributions, zero weights, unequal draw counts and previously saved calibration scores.
+
 ## v2.5.1 (2027-01-01)
 
 ### Fixed

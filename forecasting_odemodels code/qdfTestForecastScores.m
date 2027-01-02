@@ -5,10 +5,10 @@ function results = qdfTestForecastScores()
 %   results = qdfTestForecastScores  also return {name, verdict, detail}
 %
 %   Run it from the toolbox code folder. No model is fitted, so it takes a few
-%   seconds. It needs the Statistics and Machine Learning Toolbox (quantile).
+%   seconds.
 %   The checks use a fixed matrix of predictive draws (5 calibration rows,
-%   6 forecast steps, 201 draws) and compare with an independent Python/SciPy
-%   calculation on the same matrix.
+%   6 forecast steps, 201 draws) and compare with an independent Python
+%   calculation using order statistic ceil(p * 201) at each probability p.
 %
 %   Checks
 %     1  the running means of the per-horizon scores equal the existing scores
@@ -41,12 +41,12 @@ datalatest = [(0:10)' obs];
 nCalib = 5; H = 6;
 data1 = datalatest(1:nCalib, :);
 
-refWIS  = [3.7014498913 3.81834247523 1.49707346475 6.10643287028 25.3475931643 8.49112849215]';
-refLog  = [0.103663461034 0.0859728985552 0.595357849149 0.0895407128021 0.23058620871 0.0759060403564]';
-refAgg3 = [8.1258711591 17.1010805564]';
-refAgg6 = 24.8591296959;
-refBase = [3.6442033913 3.23532411186 5.25987900115 3.80994454666 41.2780745314 4.95806486139]';
-refRel  = 0.787354413522;
+refWIS  = [3.6856304347826 3.7995620562483 1.4964845204082 6.0911942901344 25.42049071071 8.4715965961241]';
+refLog  = [0.10316519721458 0.08551683222549 0.59603937316506 0.089316254581027 0.23113149113873 0.075735002008038]';
+refAgg3 = [8.0854439394036 17.025734492615]';
+refAgg6 = 24.738697080082;
+refBase = [3.6354608695652 3.221174759803 5.2705263693066 3.7912059084217 41.336392568568 4.934046801297]';
+refRel  = 0.78735966731665;
 tol = 1e-8;
 
 results = cell(0, 3);
@@ -68,7 +68,7 @@ results = localAdd(results, '2 per-horizon WIS vs Python', all(d2 < tol), ...
 % 3 ---------------------------------------------------------------------------
 ok3 = isequal(P.cover50', [1 1 1 1 0 1]) && isequal(P.cover95', [1 1 1 1 0 1]) && isequal(P.observed', [40 44 0 60 130 100]) && ...
     max(abs(P.median' - [36 45 3 70 90 115])) < 1e-9 && S.summary.nScored == 6 && ...
-    abs(S.summary.WIS - 8.16033672633) < 1e-8 && abs(S.summary.coverage95 - 500 / 6) < 1e-9 && abs(S.summary.MAE - 73 / 6) < 1e-9;
+    abs(S.summary.WIS - 8.1608264347346) < 1e-8 && abs(S.summary.coverage95 - 500 / 6) < 1e-9 && abs(S.summary.MAE - 73 / 6) < 1e-9;
 results = localAdd(results, '3 coverage and summary', ok3, ...
     sprintf('cover95 = %s; mean WIS = %.8f; MAE = %.4f', mat2str(P.cover95'), S.summary.WIS, S.summary.MAE));
 
@@ -121,7 +121,10 @@ results = localAdd(results, '8 horizons beyond the data', ok8, sprintf('scored %
 % 9 ---------------------------------------------------------------------------
 baseDraws = baselineForecast(data1, H, 'flat_legacy', 400, 1);
 Sf = quantdiffForecastScores(draws, datalatest, nCalib, H, 'BaselineDraws', baseDraws);
-medBase = median(baseDraws(nCalib + 1:end, :), 2);
+% Check the center of the antithetic pairs separately from the issued p=0.5.
+baseSorted = sort(baseDraws(nCalib + 1:end, :), 2);
+center = mean(baseSorted(:,200:201),2);
+issued = qdfPredictiveQuantiles(baseDraws(nCalib + 1:end, :),0.5);
 missingCaught = false;
 try
     evalc('quantdiffCompareForecasts(@options_forecast_SEIR_flu1918_dist1_3, [46 7], 3, ''Save'', false)');
@@ -135,10 +138,11 @@ catch ME
     badCaught = strcmp(ME.identifier, 'quantdiffCompareForecasts:windows');
 end
 ok9 = all(isfinite(Sf.perHorizon.WIS_baseline)) && all(Sf.perHorizon.WIS_baseline > 0) && ...
-    max(abs(medBase - obs(nCalib))) < 1e-9 && isfinite(Sf.summary.relWIS) && missingCaught && badCaught;
+    max(abs(center - obs(nCalib))) < 1e-9 && isequal(issued,baseSorted(:,200)) && ...
+    isfinite(Sf.summary.relWIS) && missingCaught && badCaught;
 results = localAdd(results, '9 baseline and comparison checks', ok9, ...
-    sprintf('baseline median = %g at every step (last calibration value %g); relative WIS = %.4f; errors caught: %d %d', ...
-    medBase(1), obs(nCalib), Sf.summary.relWIS, missingCaught, badCaught));
+    sprintf('antithetic center = %g, first issued median = %g, relative WIS = %.4f, errors caught: %d %d', ...
+    center(1), issued(1), Sf.summary.relWIS, missingCaught, badCaught));
 
 % Empirical forecasts are constructed directly at the target frequency.
 cal = [1:65; 999 888 1:63]';

@@ -40,6 +40,7 @@ testAICcLabels();
 testBenchmarkPointScores();
 testEnsembleWeightRules();
 qdfTestAICcCompatibility();
+qdfTestForecastInvariance();
 testIssuedWIS();
 testPointForecastMedians();
 

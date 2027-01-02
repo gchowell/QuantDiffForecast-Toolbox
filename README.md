@@ -241,6 +241,10 @@ For daily counts, use `'Aggregate', 7` to score weekly totals. The scorer sums e
 
 ### Baselines and forecast ensembles
 
+The comparison and ensemble runners use 6,000 draws for simulated baselines by default. Set `'BaselineDraws', 6000` in MATLAB or `baseline_draws=6000` in Python to choose the sample size for `trend` and `flat_legacy`. Odd counts round up to form pairs. The empirical flat baseline always uses 200 values. For a fixed seed, changing the member order, number of member draws or `Nens` leaves the baseline unchanged. MATLAB uses `Nens` only for plotted trajectories. Python plots the exact quantile bands. The low-level scoring functions still take a matrix of baseline draws.
+
+Individual forecasts, baselines and ensembles use the first value whose cumulative probability reaches the requested level. With equally weighted draws this selects rank $\lceil np\rceil$ for $0 < p \le 1$, including the lower middle value at the median for even $n$. In a pool, each of member $i$'s $M_i$ draws has probability $w_i/M_i$. The same predictive quantiles determine the reported point forecast, intervals, coverage and WIS.
+
 The flat baseline uses the trailing seven-observation mean for daily counts and the last observation for weekly or annual targets. For a custom options file set `params.baselineWindow` explicitly (default 1 for unlabeled time steps). Its 200 deterministic values per lead use symmetrized historical errors of that lead, clamped at zero. With fewer than five errors it borrows the longest eligible shorter lead, or reports unavailable interval scores. With `Aggregate > 1`, it uses complete block totals aligned to the origin and a window of one total. `flat_legacy` reproduces the older last-observation baseline with resampled increments. The trend baseline extrapolates a log-linear fit to the last seven observations by default. Select `'Baseline', 'flat'`, `'flat_legacy'`, `'trend'` or `'none'` in the comparison above. For a single saved forecast, `quantdiffForecastScores` accepts the predictive draws (`forecast2`), the matching two-column observations (`[time, value]`), calibration length and horizon. For custom scoring, `'BaselineDraws'` accepts joint trajectories. For an empirical baseline with aggregated targets, pass the second output of `qdfEmpiricalTargets(calib(:,2),horizon,window,aggregate,200)` as `'BaselineTargetDraws'`. [Baseline implementation](forecasting_odemodels%20code/baselineForecast.m)
 
 <details>
@@ -408,6 +412,8 @@ For $s$ observed series and $W$ rows per series, the effective sample size is $s
 ## Outputs
 
 **Using the updated examples in MATLAB or Python.** Archive previous results first. Older and current settings can share filenames. If you saved a default forecast with 100 bootstrap datasets or a Poisson forecast with 200, rerun it with the current 300 before rebuilding comparisons or ensembles.
+
+**Upgrading to 2.5.2.** Rerun comparisons and ensembles to rescore compatible saved draws. Both ensemble runners recompute calibration WIS before weighting the members. To refresh standalone score files, rerun the individual forecasts. The gallery and earlier validation results predate the new predictive quantile rule. Parameter and latent-state intervals keep their previous convention.
 
 **Upgrading to 2.5.1.** Run `run_ensemble` again for earlier Akaike ensembles. You can reuse compatible v2.5.0 member forecasts. Existing ensemble files remain on disk if a new comparison is rejected.
 

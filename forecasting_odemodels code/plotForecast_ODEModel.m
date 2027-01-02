@@ -350,7 +350,12 @@ for i=tstart1:1:tend1  %rolling window analysis
         % <========================================================================================>
         % <========================================================================================>
 
-        performanceC=[i zeros(length(MAECSS(:,1)),1)+windowsize1 MAECSS(:,1)  MSECSS(:,1) PICSS(:,1) WISCSS(:,1)];
+        % Recompute from draws so that saved runs with interpolated quantiles
+        % also show matching scores, forecast summaries and prediction bands.
+        [quantilesc,quantilesf,levels]=computeQuantiles(data1(:,[1 j+1]),forecast2,forecastingperiod);
+        [perfC,perfF]=computeScoresFromQuantiles([quantilesc;quantilesf],levels, ...
+            datalatest(:,[1 j+1]),size(data1,1),forecastingperiod);
+        performanceC=[i windowsize1 perfC];
 
         T = array2table(performanceC);
         T.Properties.VariableNames(1:6) = {'time','calibration_period','MAE','MSE','Coverage 95%PI','WIS'};
@@ -365,16 +370,10 @@ for i=tstart1:1:tend1  %rolling window analysis
         % <========================================================================================>
         % <========================================================================================>
 
-        % performanceF=[];
-        % 
-        % if getperformance && forecastingperiod>0 && isempty(length(MAEFSS))==0
-        % 
-        %     performanceF=[i zeros(length(MAEFSS(:,1)),1)+forecastingperiod MAEFSS(:,1)  MSEFSS(:,1) PIFSS(:,1) WISFSS(:,1)];
-        % 
-        %     T = array2table(performanceF);
-        %     T.Properties.VariableNames(1:6) = {'time','Horizon','MAE','MSE','Coverage 95%PI','WIS'};
-        % 
-        % end
+        performanceF=[];
+        if getperformance && forecastingperiod>0
+            performanceF=[i forecastingperiod perfF(end,2:5)];
+        end
 
 
         % <========================================================================================>
@@ -383,13 +382,12 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         % Plot results
 
-        UB1 = max(quantile(forecast2', 0.975)', 0);
-        LB1 = max(quantile(forecast2', 0.025)', 0);
+        UB1 = [quantilesc(:,22); quantilesf(:,22)];
+        LB1 = [quantilesc(:,2); quantilesf(:,2)];
 
-        median1=median(forecast2,2);
-        median1(median1<0)=0;
+        median1=[quantilesc(:,12); quantilesf(:,12)];
         modelMedian=NaN(size(median1));
-        if exist('forecast1','var'), modelMedian=median(forecast1,2); end
+        if exist('forecast1','var'), modelMedian=qdfPredictiveQuantiles(forecast1,0.5,false); end
 
         figure(100+i*20+j)
 
@@ -428,14 +426,14 @@ for i=tstart1:1:tend1  %rolling window analysis
             line1=plot(timevect_all,data_all(:,j),'bo')
             set(line1,'LineWidth',2)
 
-            line2=[timevect1(end) 0;timevect1(end) max(quantile(forecast2',0.975))*1.5];
+            line2=[timevect1(end) 0;timevect1(end) max(UB1)*1.5];
 
             if forecastingperiod>0
                 line1=plot(line2(:,1),line2(:,2),'k--')
                 set(line1,'LineWidth',2)
             end
 
-            axis([timevect1(1) timevect2(end) 0 max(quantile(forecast2',0.975))*1.5+1])
+            axis([timevect1(1) timevect2(end) 0 max(UB1)*1.5+1])
 
             xlabel('Time')
 
@@ -468,7 +466,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
                 nexttile(1)
 
-                line1=plot(MAEFS_model1(:,1),MAEFS_model1(:,2),'k-o')
+                line1=plot(perfF(:,1),perfF(:,2),'k-o')
                 set(line1,'LineWidth',4)
                 hold on
 
@@ -485,7 +483,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
                 nexttile(2)
 
-                line1=plot(MSEFS_model1(:,1),MSEFS_model1(:,2),'k-o')
+                line1=plot(perfF(:,1),perfF(:,3),'k-o')
                 set(line1,'LineWidth',4)
                 hold on
 
@@ -496,7 +494,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
                 nexttile(3)
 
-                line1=plot(PIFS_model1(:,1),PIFS_model1(:,2),'k-o')
+                line1=plot(perfF(:,1),perfF(:,4),'k-o')
                 set(line1,'LineWidth',4)
                 hold on
 
@@ -508,7 +506,7 @@ for i=tstart1:1:tend1  %rolling window analysis
 
                 nexttile(4)
 
-                line1=plot(WISFS_model1(:,1),WISFS_model1(:,2),'k-o')
+                line1=plot(perfF(:,1),perfF(:,5),'k-o')
                 set(line1,'LineWidth',4)
                 hold on
 
@@ -541,7 +539,6 @@ for i=tstart1:1:tend1  %rolling window analysis
         % <========== Compute quantiles of the calibration and forecasting periods and store ======================================>
         % <==================================================================================================>
 
-        %[quantilesc,quantilesf]=computeQuantiles(data1(:,[1 j+1]),forecast2,forecastingperiod);
        
         quantilescss=[quantilescss;quantilesc];
         quantilesfss=[quantilesfss;quantilesf];

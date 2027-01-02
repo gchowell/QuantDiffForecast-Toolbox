@@ -13,12 +13,17 @@ obs = np.array([10, 11, 16, 19, 27, 40, 44, 0, 60, 130, 100], float)
 datalatest = np.column_stack([np.arange(11.0), obs])
 nCalib, H = 5, 6
 data1 = datalatest[:nCalib]
-refWIS = np.array([3.7014498913, 3.81834247523, 1.49707346475, 6.10643287028, 25.3475931643, 8.49112849215])
-refLog = np.array([0.103663461034, 0.0859728985552, 0.595357849149, 0.0895407128021, 0.23058620871, 0.0759060403564])
-refAgg3 = np.array([8.1258711591, 17.1010805564])
-refAgg6 = 24.8591296959
-refBase = np.array([3.6442033913, 3.23532411186, 5.25987900115, 3.80994454666, 41.2780745314, 4.95806486139])
-refRel = 0.787354413522
+# Independent reference: select sorted value ceil(p*n) at each probability,
+# then combine the 11 central interval scores and the absolute median error.
+refWIS = np.array([3.685630434782608, 3.799562056248261, 1.496484520408203,
+                   6.091194290134399, 25.420490710710006, 8.471596596124051])
+refLog = np.array([0.103165197214582, 0.085516832225490, 0.596039373165060,
+                   0.089316254581027, 0.231131491138729, 0.075735002008038])
+refAgg3 = np.array([8.08544393940365, 17.025734492615094])
+refAgg6 = 24.738697080082094
+refBase = np.array([3.635460869565217, 3.221174759802973, 5.270526369306602,
+                    3.791205908421724, 41.336392568567994, 4.934046801297022])
+refRel = 0.7873596673166473
 tol = 1e-8
 S = forecast_scores(draws, datalatest, nCalib, H)
 P = S["perHorizon"]
@@ -46,7 +51,7 @@ def test_3_coverage_and_summary():
     assert np.allclose(P["median"], [36, 45, 3, 70, 90, 115], atol=1e-9)
     s = S["summary"]
     assert s["nScored"] == 6
-    assert abs(s["WIS"] - 8.16033672633) < 1e-8
+    assert abs(s["WIS"] - 8.160826434734588) < 1e-8
     assert abs(s["coverage95"] - 500 / 6) < 1e-9
     assert abs(s["MAE"] - 73 / 6) < 1e-9
 

@@ -418,7 +418,7 @@ if size(data, 1) < W + H
     error('make_readme_figures:data', 'The data file has %d rows; %d are needed to score this forecast.', size(data, 1), W + H);
 end
 draws = draws(rows, :);
-q = max(quantile(draws, [0.025 0.25 0.5 0.75 0.975], 2), 0);
+q = qdfPredictiveQuantiles(draws, [0.025 0.25 0.5 0.75 0.975]);
 
 s.W    = W;
 s.time = data(rows, 1);

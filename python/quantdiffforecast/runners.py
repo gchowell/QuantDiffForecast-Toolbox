@@ -51,7 +51,7 @@ from .noise import (check_overdispersion, estimate_laplace_scale, estimate_pears
 from .optimizer import fit_model
 from .provenance import forecast_config
 from .scoring import (QUANTILE_NAMES, compute_forecast_performance, compute_quantiles,
-                      compute_wis, forecast_scores, mquantile)
+                      compute_wis, forecast_scores, mquantile, predictive_quantiles)
 
 DT = 1.0
 
@@ -448,7 +448,9 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             forecast2 = forecast_model12[j * nF:(j + 1) * nF, :]
             d1 = data1[:, [0, j + 1]]
             dl = datalatest[:, [0, j + 1]]
-            med1 = np.maximum(np.median(forecast2, axis=1), 0)
+            qc, qf, _ = compute_quantiles(d1, forecast2, forecastingperiod)
+            qtab = pd.DataFrame(np.vstack([qc, qf]), columns=QUANTILE_NAMES)
+            LB1, med1, UB1 = qtab[["Q_0.025", "Q_0.500", "Q_0.975"]].to_numpy().T
             perf = compute_forecast_performance(d1, dl, med1[:, None], forecast2, forecastingperiod)
             WISC, WISFS = compute_wis(d1, dl, forecast2, forecastingperiod)
             sfx = (f"model_name-{model.name}-{series_tag(vars, j)}-fixI0-{params.fixI0}"
@@ -471,16 +473,12 @@ def _run_windows(opts: Options, tstart1, tend1, windowsize1, forecastingperiod, 
             perfC_tab = pd.DataFrame([[i, windowsize1, perf["MAEC"], perf["MSEC"], perf["PIC"], WISC]],
                                      columns=["time", "calibration_period", "MAE", "MSE",
                                               "Coverage 95%PI", "WIS"])
-            UB1 = np.maximum(mquantile(forecast2, 0.975, axis=1), 0)
-            LB1 = np.maximum(mquantile(forecast2, 0.025, axis=1), 0)
-            mmed1 = np.median(forecast1, axis=1)
+            mmed1 = predictive_quantiles(forecast1, [0.5], clamp_nonneg=False)[:, 0]
             ftab = forecast_table(timevect2, data_all[:, j], med1, LB1, UB1)
             ftab["model_median"] = mmed1
             ftab["predictive_median"] = med1
             ftab["point_forecast"] = med1
             ftab["point_score_uses_model_median"] = 0
-            qc, qf, _ = compute_quantiles(d1, forecast2, forecastingperiod)
-            qtab = pd.DataFrame(np.vstack([qc, qf]), columns=QUANTILE_NAMES)
             if save:
                 perfC_tab.to_csv(os.path.join(outdir, "performance-calibration-" + sfx), index=False)
                 ftab.to_csv(os.path.join(outdir, "Forecast-" + sfx), index=False)

@@ -22,7 +22,7 @@ import re
 import numpy as np
 
 from .config import series_tag
-from .scoring import mquantile
+from .scoring import mquantile, predictive_quantiles
 
 # one visual system for every figure
 INK = "#191919"          # observations, text
@@ -87,7 +87,7 @@ def _fan(ax, s, horizon):
     """Predictive median, 50% and 95% intervals, bootstrap fits and data."""
     t2 = s.timevect2
     f2 = s.forecast2
-    q = np.maximum(mquantile(f2, [0.025, 0.25, 0.5, 0.75, 0.975], axis=1), 0)
+    q = predictive_quantiles(f2, [0.025, 0.25, 0.5, 0.75, 0.975]).T
     ax.fill_between(t2, q[0], q[4], color=BLUE, alpha=0.16, linewidth=0, label="95% prediction interval")
     ax.fill_between(t2, q[1], q[3], color=BLUE, alpha=0.30, linewidth=0, label="50% prediction interval")
     n_show = min(s.fit1.shape[1], 60)
@@ -334,7 +334,7 @@ def plot_ensemble(members, labels, weights, ens_summary, ens_label, timevect1, t
     K = len(members)
     fig, axes = plt.subplots(1, K + 1, figsize=(4.6 * (K + 1), 4.2), squeeze=False, sharey=True)
     panels = [(labels[k] + f" (w = {weights[k]:.2f})",
-               mquantile(members[k], [0.5, 0.025, 0.975], axis=1).T) for k in range(K)]
+               predictive_quantiles(members[k], [0.5, 0.025, 0.975])) for k in range(K)]
     panels.append((ens_label, ens_summary))
     nC = len(timevect1)
     for ax, (ttl, q) in zip(axes[0], panels):

@@ -31,8 +31,8 @@ function [perfC, perfF] = computeScoresFromQuantiles(Q, levels, datalatest, nCal
 %   of all members' draws, getensemble_linearpool_from_curves). Scoring those
 %   removes the sampling noise of scoring a random sample of trajectories drawn
 %   from the pool (about 1% of the WIS with 6000 draws per member, about 5%
-%   with 400). run_ensemble scores the ensemble, its members and the baselines
-%   through this function, so they are compared on the same footing.
+%   with 400). Members and pools use this function. Baselines use the same
+%   issued quantiles and cumulative scores through quantdiffForecastScores.
 %
 % <============================================================================>
 % < Author: Gerardo Chowell  ==================================================>
@@ -93,11 +93,11 @@ perfC = [mean(absErr(c)) mean(sqErr(c)) 100 * mean(inside(c)) mean(wis(c))];
 
 perfF = [];
 if horizon > 0
-    perfF = zeros(horizon, 5);
-    for h = 1:horizon
-        f = nCalib + (1:h);
-        perfF(h, :) = [h mean(absErr(f)) mean(sqErr(f)) 100 * mean(inside(f)) mean(wis(f))];
-    end
+    % Match the accumulation order in quantdiffForecastScores and computeWIS.
+    h = (1:horizon)';
+    f = nCalib + h;
+    perfF = [h cumsum(absErr(f))./h cumsum(sqErr(f))./h ...
+        100*cumsum(inside(f))./h cumsum(wis(f))./h];
 end
 end
 

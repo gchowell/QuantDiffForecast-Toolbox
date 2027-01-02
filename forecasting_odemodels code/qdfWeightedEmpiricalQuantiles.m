@@ -4,6 +4,13 @@ function q = qdfWeightedEmpiricalQuantiles(values, sampleWeights, probs)
     values = double(values(:));
     sampleWeights = double(sampleWeights(:));
 
+    % A single member (or any uniform pool) has exactly the same ranks as
+    % its individual forecast, including boundary probabilities and ties.
+    if all(sampleWeights == sampleWeights(1))
+        q = qdfPredictiveQuantiles(values.', probs, false);
+        return
+    end
+
     [sortedValues, order] = sort(values, 'ascend');
     % Pairwise prefix sums reduce roundoff at empirical-CDF boundaries.
     cumulativeWeights = sampleWeights(order);

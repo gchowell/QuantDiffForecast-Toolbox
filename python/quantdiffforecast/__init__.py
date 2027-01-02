@@ -34,8 +34,8 @@ from .plotting import (plot_fit, plot_forecast, plot_ode_model, plot_parameters,
 from .profile import run_profile_likelihood
 from .runners import RunResult, load_forecast, run_fit, run_forecasting
 from .scoring import (compute_forecast_performance, compute_quantiles, compute_wis,
-                      forecast_scores, mquantile, scores_from_quantiles)
+                      forecast_scores, mquantile, predictive_quantiles, scores_from_quantiles)
 from .simulate import run_practical_identifiability, run_simulate, summarize_identifiability
 from . import examples, models
 
-__version__ = "2.5.1"
+__version__ = "2.5.2"

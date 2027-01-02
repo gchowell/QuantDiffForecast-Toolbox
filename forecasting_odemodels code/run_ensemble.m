@@ -21,9 +21,8 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 %   (3) pools the models' predictive draws with the exact empirical linear pool
 %       getensemble_linearpool_from_curves and scores the ensemble from the pool's
 %       EXACT quantiles (computeScoresFromQuantiles), so its scores carry no
-%       sampling noise and do not depend on 'Seed'. Members and baselines are
-%       scored through the same function from the exact quantiles of their own
-%       draws. The pool's trajectory sample curvesEns only draws the figure;
+%       sampling noise and do not depend on 'Seed'. Members and baselines use
+%       the same quantile convention. The sample curvesEns only draws the figure;
 %   (4) writes the ensemble Forecast / performance CSVs to <toolbox>/output and
 %       returns everything in R.
 %
@@ -42,8 +41,9 @@ function R = run_ensemble(optionsHandles, modelNames, weight_type1, calibrationp
 %                         rolling window (the runner writes one file per window), so
 %                         'tstart' selects that window and 'tend' must equal the tend1 the
 %                         models were run with (defaults 1, 1)
-%     'Nens'              number of pooled trajectories drawn for the figure, and of
-%                         baseline draws (default: the smallest member draw count)
+%     'Nens'              pooled paths for the figure only (default: smallest draw count)
+%     'BaselineDraws'     trend draws (default 6000, rounded up to even).
+%                         Empirical flat uses 200 draws.
 %     'Seed'              seed of the trajectory sample and of the baselines (default 1);
 %                         the ensemble's and the members' scores do not depend on it
 %     'Plot'              true/false (default true)
@@ -71,9 +71,12 @@ p.addParameter('tstart', 1);
 p.addParameter('tend', 1);
 p.addParameter('Nens', []);
 p.addParameter('Seed', 1);
+p.addParameter('BaselineDraws', 6000, @(x) isnumeric(x) && isreal(x) && isscalar(x) && ...
+    isfinite(x) && x >= 1 && x == fix(x));
 p.addParameter('Plot', true);
 p.addParameter('FitIndex', 1);
 p.parse(varargin{:});
+baselineDraws = 2*ceil(double(p.Results.BaselineDraws)/2); % antithetic pairs
 tstart1 = p.Results.tstart; tend1 = p.Results.tend;
 Nens = p.Results.Nens; seed = p.Results.Seed; doPlot = p.Results.Plot; fitIdx = p.Results.FitIndex;
 
@@ -96,7 +99,8 @@ R = struct('calibrationperiods', calibrationperiods1(:)', 'members', {modelNames
     'performanceC_ens', nan(nW, 4), 'performanceF_ens', nan(nW, 4), 'performanceF_ens_byhorizon', {cell(1, nW)}, ...
     'WIS_baselines', nan(nW, 2), 'relWIS_ens', nan(nW, 2), 'relWIS_models', nan(nW, K, 2), 'files', {cell(nW, K)});
 
-needVars = {'forecast2', 'AICcs', 'MAECSS', 'MSECSS', 'PICSS', 'WISCSS', 'MAEFSS', 'MSEFSS', 'PIFSS', 'WISFSS', ...
+R.baseline_draws = baselineDraws;
+needVars = {'forecast2', 'AICcs', ...
             'timevect1', 'timevect2', 'timevect_all', 'data_all', 'data1', 'datalatest', 'forecastingperiod'};
 
 [members,selection] = qdfForecastMembers(optionsHandles,fitIdx,basePath);
@@ -144,11 +148,6 @@ for w = 1:nW
             mfilename, params_INP.fixI0, forecastingperiod1, tstart1-1);
         curves{k} = max(S{k}.forecast2, 0);                % the per-variable slice saved with this file (forecast_model12 stacks ALL fitted variables)
         AICc(k) = S{k}.AICcs(end, 2);                      % AICcs accumulates over rolling windows; the last row is this window's
-        WISC(k) = S{k}.WISCSS(end);
-        R.performanceC_models(w, :, k) = [S{k}.MAECSS(end) S{k}.MSECSS(end) S{k}.PICSS(end) S{k}.WISCSS(end)];
-        if ~isempty(S{k}.MAEFSS)
-            R.performanceF_models(w, :, k) = [S{k}.MAEFSS(end) S{k}.MSEFSS(end) S{k}.PIFSS(end) S{k}.WISFSS(end)];
-        end
         R.files{w, k} = fname;
         if k == 1
             baselineWindow = qdfBaselineWindow(params_INP);
@@ -166,8 +165,23 @@ for w = 1:nW
     end
     data1 = S{1}.data1(:, [1 fitIdx+1]); datalatest = S{1}.datalatest(:, [1 fitIdx+1]);   % [time, fitted variable fitIdx]
     for k = 2:K
-        if ~isequaln(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
+        if ~isequaln(S{k}.data1(:, [1 fitIdx+1]), data1) || ...
+                ~isequaln(S{k}.datalatest(:, [1 fitIdx+1]), datalatest)
             error('run_ensemble:data', 'Model %d (%s) was fitted to different data than model 1; members must share the observed series.', k, modelNames{k});
+        end
+    end
+
+    % Recompute calibration WIS before weighting. A saved WISCSS can reflect
+    % an older quantile convention even when the saved draws are reusable.
+    nCalib = size(data1, 1);
+    for k = 1:K
+        [qc,qf,levelsQ] = computeQuantiles(data1,S{k}.forecast2,forecastingperiod1);
+        Qk = [qc;qf];
+        [perfC_k, perfF_k] = computeScoresFromQuantiles(Qk, levelsQ, datalatest, nCalib, forecastingperiod1);
+        WISC(k) = perfC_k(4);
+        R.performanceC_models(w, :, k) = perfC_k;
+        if ~isempty(perfF_k)
+            R.performanceF_models(w, :, k) = perfF_k(end, 2:5);
         end
     end
 
@@ -182,31 +196,16 @@ for w = 1:nW
     % the pool, is used only to draw the figure. (Formerly the ensemble was scored on
     % curvesEns, which added sampling noise of about 1% of the WIS with 6000 draws
     % per member and about 5% with 400.)
-    levelsQ = [0.01 0.025 0.05:0.05:0.95 0.975 0.99];
-    NensW = Nens; if isempty(NensW), NensW = min(cellfun(@(c) size(c,2),curves)); end
-    % The exact scores need no random trajectories. Retain NensW for baselines.
-    plotDraws = NensW;
+    plotDraws = Nens;
     if ~doPlot, plotDraws = 0; end
     [Qens, forecast1, ~, ~, curvesEns] = getensemble_linearpool_from_curves(weights1, curves{:}, ...
         'ProbsOut', levelsQ, 'Nens', plotDraws, 'Seed', seed);
 
-    nCalib = size(data1, 1);
     [perfC_e, perfF_e] = computeScoresFromQuantiles(Qens, levelsQ, datalatest, nCalib, forecastingperiod1);
     hasF = ~isempty(perfF_e) && size(datalatest,1) > nCalib;
     R.performanceC_ens(w, :) = perfC_e;               % [MAE MSE Coverage WIS]
     if hasF
         R.performanceF_ens(w, :) = perfF_e(end, 2:5);
-    end
-
-    % Score each member using the same quantiles its individual runner exports.
-    for k = 1:K
-        [qc,qf] = computeQuantiles(data1,S{k}.forecast2,forecastingperiod1);
-        Qk = [qc;qf];
-        [perfC_k, perfF_k] = computeScoresFromQuantiles(Qk, levelsQ, datalatest, nCalib, forecastingperiod1);
-        R.performanceC_models(w, :, k) = perfC_k;
-        if ~isempty(perfF_k)
-            R.performanceF_models(w, :, k) = perfF_k(end, 2:5);
-        end
     end
 
     % --- outputs for this window ---
@@ -237,14 +236,11 @@ for w = 1:nW
         for bt = {'flat', 'trend'}
             if strcmp(bt{1},'flat')
                 [bdraws,baseInfo] = baselineForecast(calib,forecastingperiod1,'flat',200,[],[],baselineWindow);
-                baseScores = quantdiffForecastScores(bdraws,datalatest,nCalib,forecastingperiod1);
-                WISb.flat = baseScores.cumulative.WIS;
-                continue
+            else
+                bdraws = baselineForecast(calib, forecastingperiod1, bt{1}, baselineDraws, seed);
             end
-            bdraws = baselineForecast(calib, forecastingperiod1, bt{1}, NensW, seed);
-            Qb = getensemble_linearpool_from_curves(1, bdraws, 'ProbsOut', levelsQ);
-            [~, perfF_b] = computeScoresFromQuantiles(Qb, levelsQ, datalatest, nCalib, forecastingperiod1);
-            WISb.(bt{1}) = perfF_b(:, 5);
+            baseScores = quantdiffForecastScores(bdraws,datalatest,nCalib,forecastingperiod1);
+            WISb.(bt{1}) = baseScores.cumulative.WIS;
         end
         R.WIS_baselines(w, :) = [WISb.flat(end) WISb.trend(end)];
         denom = [WISb.flat WISb.trend];
@@ -262,6 +258,7 @@ for w = 1:nW
         R.performanceF_ens_byhorizon{w} = perfF;
         Tfp = array2table(perfF, 'VariableNames', {'Horizon', 'MAE', 'MSE', 'Coverage 95%PI', 'WIS', ...
             'WIS_baseline_flat', 'WIS_baseline_trend', 'relWIS_flat', 'relWIS_trend'});
+        Tfp.trend_baseline_draws = repmat(baselineDraws,height(Tfp),1);
         Tfp.baseline_window = repmat(baseInfo.window,height(Tfp),1);
         rows = nCalib+(1:forecastingperiod1);
         truth = qdfForecastTruth(datalatest,nCalib,forecastingperiod1);
@@ -274,7 +271,7 @@ for w = 1:nW
         figure('Name', sprintf('%s%s, calibration %d', name_ensemble, R.series.suffix, windowsize1));
         for k = 1:K
             subplot(1, K + 1, k)
-            plotPanel(S{k}.timevect2, curves{k}, quantile(curves{k}, [0.5 0.025 0.975], 2), S{k}.timevect1, tv, dA, forecastingperiod1, ...
+            plotPanel(S{k}.timevect2, curves{k}, qdfPredictiveQuantiles(curves{k}, [0.5 0.025 0.975]), S{k}.timevect1, tv, dA, forecastingperiod1, ...
                 sprintf('%s (w = %.2f)', modelNames{k}, weights1(k)), caddisease1, datatype1);
         end
         subplot(1, K + 1, K + 1)

@@ -31,7 +31,7 @@ for fixed = [1 0]
         forecast = trajectory(target, bfit, ystar(1,j), model, params, vars);
         predictive(:, (j-1)*20+(1:20)) = qdfObservationDraws(forecast, 20, dist, bfit(2), 1, 1, first);
     end
-    issued = qdfForecastData(target, train(:,2), median(predictive,2));
+    issued = qdfForecastData(target, train(:,2), qdfPredictiveQuantiles(predictive,0.5));
     assert(isequal(issued(1:17,2), train(:,2)));
     assert(all(isnan(issued(18:end,2))) && all(isfinite(issued(:,3))));
     [matched, rows] = ismember(flu(18:27,1), issued(:,1));

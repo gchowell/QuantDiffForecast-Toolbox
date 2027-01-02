@@ -23,10 +23,19 @@ from .config import (Options, QuantDiffForecastError, check_negative_data, load_
                      series_metadata, series_tag, validate_mapping)
 from .provenance import check_forecast_config, forecast_config
 from .runners import forecast_member_name, forecast_table, load_forecast, run_forecasting
-from .scoring import (QUANTILE_NAMES, _forecast_truth, compute_quantiles, forecast_scores,
+from .scoring import (ALPHA_QUANTILES, QUANTILE_NAMES, _forecast_truth, compute_quantiles,
+                      forecast_scores, predictive_quantiles,
                       scores_from_quantiles, wis_from_quantiles)
 
-LEVELS_Q = np.concatenate([[0.01, 0.025], np.round(np.arange(0.05, 0.951, 0.05), 2), [0.975, 0.99]])
+LEVELS_Q = ALPHA_QUANTILES
+
+
+def _baseline_count(value):
+    """Simulated baselines use antithetic pairs, independent of all members."""
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, Real)
+            or not np.isfinite(value) or value < 1 or int(value) != value):
+        raise ValueError("baseline_draws must be a positive integer.")
+    return 2 * ((int(value) + 1) // 2)
 
 
 def _series_suffix(options_list, position):
@@ -76,17 +85,20 @@ def _load_member(path, expected, opts, position, tstart, horizon):
 
 def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, run=False, seed=1,
                       aggregate=1, baseline="flat", fit_index=0, save=True, name="comparison",
-                      n_jobs=1, verbose=True):
+                      n_jobs=1, verbose=True, *, baseline_draws=6000):
     """quantdiffCompareForecasts.
 
     options_list  list of Options objects (one per model)
     windows       rows [first calibration row (1-based), number of calibration rows]
     fit_index     position within vars.fit_index of the series to score (0-based)
+    baseline_draws  simulated trend or flat_legacy draws (rounded up to even).
+                    The empirical flat baseline retains its 200 deterministic samples.
     Returns a dict with DataFrames perHorizon, byHorizon and summary.
     nTargets and nWindows count scores common to all models. WIS_paired and
     WIS_baseline use only the subset with an available baseline score.
     relWIS is the ratio of those paired means when WIS_baseline is positive.
     """
+    baseline_draws = _baseline_count(baseline_draws)
     if isinstance(options_list, Options):
         options_list = [options_list]
     suffix = _series_suffix(options_list, fit_index)
@@ -148,13 +160,14 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
             nCmp = min(obs.shape[0], nCalib + horizon)
             if k == 0:
                 obsRef = obs[:nCmp]
+                calib_ref = calib
                 ORIGIN[w] = obs[nCalib - 1, 0]
                 if baseline == "flat":
                     _, target_draws, used_windows[w] = empirical_targets(calib[:, 1], horizon, o.baseline_window, aggregate)
                 elif baseline != "none":
-                    baseDraws, _ = baseline_forecast(calib, horizon, baseline,
-                                                     F["forecast2"].shape[1], seed)
-            elif nCalib != W or not np.array_equal(obs[:nCmp], obsRef, equal_nan=True):
+                    baseDraws, _ = baseline_forecast(calib, horizon, baseline, baseline_draws, seed)
+            elif (nCalib != W or not np.array_equal(calib, calib_ref, equal_nan=True)
+                  or not np.array_equal(obs[:nCmp], obsRef, equal_nan=True)):
                 raise ValueError(f"quantdiffCompareForecasts:data - {labels[k]} was fitted to "
                                  f"different data than {labels[0]}.")
             S = forecast_scores(F["forecast2"], obs, nCalib, horizon, aggregate=aggregate,
@@ -181,6 +194,8 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
         per["baseline_window"] = np.tile(np.repeat(used_windows, nH), K)
     per["relWIS"] = per["WIS"] / per["WIS_baseline"].where(per["WIS_baseline"] > 0)
 
+    baseline_count = {"flat": 200, "none": 0}.get(baseline, baseline_draws)
+    per["baseline_draws"] = baseline_count
     # Each contiguous block contains one model and one forecast origin.
     h = np.arange(1, nH + 1)
     for field in ("WIS", "WIS_baseline"):
@@ -220,7 +235,7 @@ def compare_forecasts(options_list, windows, horizon, labels=None, tend=None, ru
         summary[["coverage50", "coverage95"]] = np.nan
     R = {"perHorizon": per, "byHorizon": byH, "summary": summary, "windows": windows,
          "horizon": horizon, "aggregate": aggregate, "baseline": baseline, "files": files,
-         "bootstrapStatus": statuses,
+         "bootstrapStatus": statuses, "baseline_draws": baseline_count,
          "series": series_metadata(options_list[0].vars, fit_index)}
     if save:
         outdir = options_list[0].outdir()
@@ -275,6 +290,8 @@ def ensemble_weights(weight_type1, AICcs=None, WISCs=None):
 
 def _weighted_quantiles(values, weights, probs):
     """Exact weighted empirical quantile inf{x : F(x) >= p}; values T x n."""
+    if np.all(weights == weights[0]):
+        return predictive_quantiles(values, probs, clamp_nonneg=False)
     order = np.argsort(values, axis=1, kind="stable")
     sv = np.take_along_axis(values, order, axis=1)
     # Pairwise prefix sums keep long runs of small draw weights from moving a CDF boundary.
@@ -293,6 +310,7 @@ def _weighted_quantiles(values, weights, probs):
         else:
             idx = np.argmax(cw >= p - 4*np.spacing(float(p)), axis=1)
         out[:, j] = sv[np.arange(values.shape[0]), idx]
+    out[~np.isfinite(values).all(axis=1)] = np.nan
     return out
 
 
@@ -329,8 +347,11 @@ def linear_pool(weights, curves, probs_out=(0.5, 0.025, 0.975), clamp_nonneg=Tru
     pooled = np.hstack([mats[i] for i in active])
     pw = np.concatenate([np.full(counts[i], w[i] / counts[i]) for i in active])
     probs_out = np.asarray(probs_out, float)
-    Qens = _weighted_quantiles(pooled, pw, probs_out)
-    forecast1 = _weighted_quantiles(pooled, pw, [0.5, 0.025, 0.975])
+    # Resolve all displayed and scored probabilities from a single sorted pool.
+    levels, positions = np.unique(np.r_[probs_out, 0.5, 0.025, 0.975], return_inverse=True)
+    quantiles = _weighted_quantiles(pooled, pw, levels)
+    Qens = quantiles[:, positions[:-3]]
+    forecast1 = quantiles[:, positions[-3:]]
     Nens = min(counts) if Nens is None else int(Nens)
     curvesEns = None
     if Nens > 0:
@@ -376,16 +397,20 @@ def _check_aicc_inputs(options, inputs, names, start, length):
 
 def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, forecastingperiod,
                  name_ensemble, tstart=1, tend=1, Nens=None, seed=1, plot=True, fit_index=0,
-                 verbose=True):
+                 verbose=True, *, baseline_draws=6000):
     """run_ensemble: pool the saved forecasts of several models.
 
     Each member must already have been run (run_forecasting) for the same
     window and horizon. fit_index selects the 0-based position of the observed
     series in every member. Returns a dict with weights, member and ensemble scores
-    and the relative WIS against the flat and trend baselines.
+    and the relative WIS against the flat and trend baselines. Nens is retained
+    for compatibility. The Python plot uses exact quantile bands and requires
+    no sampled paths. baseline_draws controls the trend reference sample
+    (rounded up to even), independently of the member and pool sizes.
     Akaike weights require the same calibration times, all observed response
     columns in the same order, the same fixI0 and a common likelihood scale.
     """
+    baseline_draws = _baseline_count(baseline_draws)
     weight_type1, canonical_rule = ensemble_weight_rule(weight_type1)
     suffix = _series_suffix(options_list, fit_index)
     fit_index = int(fit_index)
@@ -406,7 +431,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
          "performanceF_ens_byhorizon": [None] * nW, "WIS_baselines": np.full((nW, 2), np.nan),
          "relWIS_ens": np.full((nW, 2), np.nan), "relWIS_models": np.full((nW, K, 2), np.nan),
          "bootstrapStatus": [[None] * K for _ in range(nW)],
-         "forecast": [None] * nW}
+         "forecast": [None] * nW, "baseline_draws": baseline_draws}
     inputs = [load_data(o) for o in options_list]
     expected = [forecast_config(o, data) for o, data in zip(options_list, inputs)]
     if canonical_rule == "akaike" and nW:
@@ -438,35 +463,36 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
             S.append(F)
             curves.append(np.maximum(F["forecast2"], 0))
             AICc[k] = F["AICcs"][-1, 1]
-            WISC[k] = F["WISCSS"][-1]
         R["AICcs"][wi] = AICc
-        Ms = [c.shape[1] for c in curves]
         if len({c.shape[0] for c in curves}) != 1:
             raise ValueError("run_ensemble:grid - Members have different forecast lengths.")
         data1 = S[0]["data1"][:, [0, fit_index + 1]]
         datalatest = S[0]["datalatest"][:, [0, fit_index + 1]]
         for k in range(1, K):
-            if not np.array_equal(S[k]["datalatest"][:, [0, fit_index + 1]], datalatest, equal_nan=True):
+            if (not np.array_equal(S[k]["data1"][:, [0, fit_index + 1]], data1, equal_nan=True)
+                    or not np.array_equal(S[k]["datalatest"][:, [0, fit_index + 1]], datalatest, equal_nan=True)):
                 raise ValueError(f"run_ensemble:data - Model {k + 1} ({model_names[k]}) was fitted "
                                  "to different data than model 1.")
+        # Saved WISCSS may predate the empirical quantile rule. Score the
+        # original draws before calculating either calibration-WIS weight.
+        nCalib = data1.shape[0]
+        for k in range(K):
+            qc, qf, _ = compute_quantiles(data1, S[k]["forecast2"], forecastingperiod)
+            Qk = np.vstack([qc, qf])
+            pc, pf = scores_from_quantiles(Qk, LEVELS_Q, datalatest, nCalib, forecastingperiod)
+            WISC[k] = pc[3]
+            R["performanceC_models"][wi, :, k] = pc
+            if pf is not None:
+                R["performanceF_models"][wi, :, k] = pf[-1, 1:5]
         weights1, winfo = ensemble_weights(weight_type1, AICc, WISC)
         R["weights"][wi] = weights1
         R["rule"] = winfo["rule"]
-        NensW = min(Ms) if Nens is None else Nens
-        Qens, forecast1, curvesEns = linear_pool(weights1, curves, LEVELS_Q, Nens=NensW, seed=seed)
-        nCalib = data1.shape[0]
+        Qens, forecast1, _ = linear_pool(weights1, curves, LEVELS_Q, Nens=0, seed=seed)
         perfC_e, perfF_e = scores_from_quantiles(Qens, LEVELS_Q, datalatest, nCalib, forecastingperiod)
         R["performanceC_ens"][wi] = perfC_e
         hasF = perfF_e is not None and datalatest.shape[0] > nCalib
         if hasF:
             R["performanceF_ens"][wi] = perfF_e[-1, 1:5]
-        for k in range(K):
-            qc, qf, _ = compute_quantiles(data1, S[k]["forecast2"], forecastingperiod)
-            Qk = np.vstack([qc, qf])
-            pc, pf = scores_from_quantiles(Qk, LEVELS_Q, datalatest, nCalib, forecastingperiod)
-            R["performanceC_models"][wi, :, k] = pc
-            if pf is not None:
-                R["performanceF_models"][wi, :, k] = pf[-1, 1:5]
         o0 = options_list[0]
         sfx = (f"-model_name-{name_ensemble}-weight_type1-{weight_type1}-method-{o0.method1}-dist-"
                f"{o0.effective_dist1()}-tstart-{tstart}-tend-{tend}-calibrationperiod-{W}-horizon-"
@@ -492,12 +518,9 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
             for bt in ("flat", "trend"):
                 if bt == "flat":
                     bd, info = baseline_forecast(calib, forecastingperiod, window=options_list[0].baseline_window)
-                    WISb[bt] = forecast_scores(bd, datalatest, nCalib, forecastingperiod)["cumulative"]["WIS"].to_numpy()
-                    continue
-                bd, _ = baseline_forecast(calib, forecastingperiod, bt, NensW, seed)
-                Qb, _, _ = linear_pool([1.0], [bd], LEVELS_Q, Nens=0)
-                _, pfb = scores_from_quantiles(Qb, LEVELS_Q, datalatest, nCalib, forecastingperiod)
-                WISb[bt] = pfb[:, 4]
+                else:
+                    bd, _ = baseline_forecast(calib, forecastingperiod, bt, baseline_draws, seed)
+                WISb[bt] = forecast_scores(bd, datalatest, nCalib, forecastingperiod)["cumulative"]["WIS"].to_numpy()
             R["WIS_baselines"][wi] = [WISb["flat"][-1], WISb["trend"][-1]]
             denominators = np.column_stack((WISb["flat"], WISb["trend"]))
             denominators[denominators <= 0] = np.nan
@@ -510,6 +533,7 @@ def run_ensemble(options_list, model_names, weight_type1, calibrationperiods, fo
                                                 "WIS_baseline_flat", "WIS_baseline_trend",
                                                 "relWIS_flat", "relWIS_trend"])
             ptab["baseline_window"] = info["window"]
+            ptab["trend_baseline_draws"] = baseline_draws
             rows = slice(nCalib, nCalib + forecastingperiod)
             truth = _forecast_truth(datalatest, nCalib, forecastingperiod)
             ptab["WIS_at_lead"] = wis_from_quantiles(Qens[rows], truth, LEVELS_Q)

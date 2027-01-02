@@ -1,10 +1,9 @@
 """Forecast scores: computeforecastperformance.m, computeWIS.m,
 computeQuantiles.m, quantdiffForecastScores.m and computeScoresFromQuantiles.m.
 
-MATLAB's ``quantile`` (Statistics Toolbox) places the sorted sample at
-probabilities (i - 0.5)/n and interpolates linearly, clamping outside that
-range. That is Hyndman-Fan type 5, numpy's ``method='hazen'``; every quantile
-in this package goes through :func:`mquantile` so the numbers match MATLAB.
+Forecasts use the generalized inverse of the empirical CDF, matching the
+weighted linear pool. Parameter and latent-state summaries continue to use
+MATLAB's interpolated quantile (Hyndman-Fan type 5).
 """
 from __future__ import annotations
 
@@ -23,9 +22,29 @@ def mquantile(x, p, axis=None):
     return np.quantile(np.asarray(x, dtype=float), p, axis=axis, method="hazen")
 
 
+def predictive_quantiles(draws, levels=ALPHA_QUANTILES, *, clamp_nonneg=True):
+    """Row-wise empirical inverse CDF. Columns are draws of equal mass.
+
+    Select order statistic ceil(n*p), using the same four-ulp tolerance
+    at CDF boundaries as the weighted pool. An incomplete row remains
+    unscored, including an unavailable empirical baseline.
+    """
+    x = np.asarray(draws, dtype=float)
+    p = np.atleast_1d(np.asarray(levels, dtype=float))
+    if x.ndim != 2 or x.shape[1] == 0:
+        raise ValueError("Expected a time-by-draw matrix with at least one draw.")
+    if p.ndim != 1 or not np.isfinite(p).all() or np.any((p < 0) | (p > 1)):
+        raise ValueError("Forecast probabilities must be between 0 and 1.")
+    n = x.shape[1]
+    index = np.clip(np.ceil(n * (p - 4 * np.spacing(p))).astype(int) - 1, 0, n - 1)
+    out = np.sort(x, axis=1)[:, index]
+    out[~np.isfinite(x).all(axis=1)] = np.nan
+    return np.maximum(out, 0) if clamp_nonneg else out
+
+
 def wis_from_quantiles(quantiles, observed, levels=ALPHA_QUANTILES):
     """Per-target WIS from the 23 issued quantiles, using twice the mean quantile loss."""
-    q = np.asarray(quantiles, dtype=float)
+    q = np.ascontiguousarray(quantiles, dtype=float)
     y = np.asarray(observed, dtype=float).reshape(-1, 1)
     levels = np.asarray(levels, dtype=float).reshape(-1)
     if levels.size != 23 or q.shape != (y.size, levels.size):
@@ -63,13 +82,14 @@ def compute_forecast_performance(data1, datalatest, curves1, curves2, forecastin
     forecast. A running score through h requires observations for leads 1..h."""
     tf2 = data1.shape[0]
     datac = datalatest[:tf2, 1]
-    ym = np.median(curves1[:tf2, :], axis=1)
+    point = predictive_quantiles(curves1, [0.5])[:, 0]
+    limits = predictive_quantiles(curves2, [0.025, 0.975])
+    ym = point[:tf2]
     out = {}
     out["RMSEC"] = np.sqrt(np.mean((datac - ym) ** 2))
     out["MSEC"] = np.mean((datac - ym) ** 2)
     out["MAEC"] = np.mean(np.abs(datac - ym))
-    Lt = np.maximum(mquantile(curves2[:tf2, :], 0.025, axis=1), 0)
-    Ut = np.maximum(mquantile(curves2[:tf2, :], 0.975, axis=1), 0)
+    Lt, Ut = limits[:tf2].T
     out["PIC"] = 100 * np.mean(_interval_hits(datac, Lt, Ut))
     out["MISC"] = np.mean((Ut - Lt) + (2 / 0.05) * (Lt - datac) * (datac < Lt)
                           + (2 / 0.05) * (datac - Ut) * (datac > Ut))
@@ -77,21 +97,18 @@ def compute_forecast_performance(data1, datalatest, curves1, curves2, forecastin
         out[k] = np.zeros((0, 2))
     if forecastingperiod > 0:
         truth = _forecast_truth(datalatest, tf2, forecastingperiod)
-        rows = {k: [] for k in ("RMSEF", "MSEF", "MAEF", "PIF", "MISF")}
-        for h in range(1, forecastingperiod + 1):
-            sl = slice(tf2, tf2 + h)
-            yf = np.median(curves1[sl, :], axis=1)
-            dataf = truth[:h]
-            L = np.maximum(mquantile(curves2[sl, :], 0.025, axis=1), 0)
-            U = np.maximum(mquantile(curves2[sl, :], 0.975, axis=1), 0)
-            rows["RMSEF"].append([h, np.sqrt(np.mean((dataf - yf) ** 2))])
-            rows["MSEF"].append([h, np.mean((dataf - yf) ** 2)])
-            rows["MAEF"].append([h, np.mean(np.abs(dataf - yf))])
-            rows["PIF"].append([h, 100 * np.mean(_interval_hits(dataf, L, U))])
-            rows["MISF"].append([h, np.mean((U - L) + (2 / 0.05) * (L - dataf) * (dataf < L)
-                                             + (2 / 0.05) * (dataf - U) * (dataf > U))])
-        for k, v in rows.items():
-            out[k] = np.array(v)
+        f = slice(tf2, tf2 + forecastingperiod)
+        lead = np.arange(1, forecastingperiod + 1)
+        error = truth - point[f]
+        low, high = limits[f].T
+        mis = (high - low) + (2 / 0.05) * ((low - truth) * (truth < low)
+                                          + (truth - high) * (truth > high))
+        mse = np.cumsum(error ** 2) / lead
+        out["RMSEF"] = np.column_stack([lead, np.sqrt(mse)])
+        out["MSEF"] = np.column_stack([lead, mse])
+        out["MAEF"] = np.column_stack([lead, np.cumsum(np.abs(error)) / lead])
+        out["PIF"] = np.column_stack([lead, 100 * np.cumsum(_interval_hits(truth, low, high)) / lead])
+        out["MISF"] = np.column_stack([lead, np.cumsum(mis) / lead])
     return out
 
 
@@ -109,17 +126,13 @@ def compute_wis(data1, datalatest, curves2, forecastingperiod):
     return WISC, WISFS
 
 
-def _issued_quantiles(draws):
-    return np.maximum(mquantile(draws, ALPHA_QUANTILES, axis=1).T, 0)
-
-
 def compute_quantiles(data1, curves2, forecastingperiod):
     """computeQuantiles: 23 quantiles (clipped at 0) for calibration and forecast rows."""
     tf2 = data1.shape[0]
-    qc = _issued_quantiles(curves2[:tf2, :])
+    qc = predictive_quantiles(curves2[:tf2, :])
     qf = np.zeros((forecastingperiod, ALPHA_QUANTILES.size))
     if forecastingperiod > 0:
-        qf = _issued_quantiles(curves2[tf2:tf2 + forecastingperiod, :])
+        qf = predictive_quantiles(curves2[tf2:tf2 + forecastingperiod, :])
     return qc, qf, ALPHA_QUANTILES
 
 
@@ -127,7 +140,7 @@ def compute_quantiles(data1, curves2, forecastingperiod):
 # per-horizon scores (quantdiffForecastScores)
 # ---------------------------------------------------------------------------
 def _local_score(D, y):
-    issued = _issued_quantiles(D)
+    issued = predictive_quantiles(D)
     wis = wis_from_quantiles(issued, y)
     med = issued[:, 11]
     c50 = _interval_hits(y, issued[:, 6], issued[:, 16])
@@ -262,8 +275,9 @@ def scores_from_quantiles(Q, levels, datalatest, nCalib, horizon):
     perfC = np.array([absErr[c].mean(), sqErr[c].mean(), 100 * inside[c].mean(), wis[c].mean()])
     perfF = None
     if horizon > 0:
-        perfF = np.zeros((horizon, 5))
-        for h in range(1, horizon + 1):
-            f = slice(nCalib, nCalib + h)
-            perfF[h - 1] = [h, absErr[f].mean(), sqErr[f].mean(), 100 * inside[f].mean(), wis[f].mean()]
+        # Use the same accumulation order as forecast_scores and compute_wis.
+        h = np.arange(1, horizon + 1)
+        f = slice(nCalib, nRows)
+        perfF = np.column_stack([h, np.cumsum(absErr[f]) / h, np.cumsum(sqErr[f]) / h,
+                                 100 * np.cumsum(inside[f]) / h, np.cumsum(wis[f]) / h])
     return perfC, perfF

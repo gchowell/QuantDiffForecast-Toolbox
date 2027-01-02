@@ -647,11 +647,10 @@ for i=tstart1:1:tend1  %rolling window analysis
         % all computed from forecast2 (bootstrap + observation noise). This runner
         % used to take the point metrics from forecast1 (the noise-free bootstrap
         % curves), so its MAE/MSE were not comparable with the other runners'.
-        median1=median(forecast2,2);
-        median1(median1<0)=0;
+        [WISC_model1,WISFS_model1,quantilesc,quantilesf]=computeWIS(data1(:,[1 j+1]),datalatest(:,[1 j+1]),forecast2,forecastingperiod);
+        % Use the issued 0.025, 0.5 and 0.975 columns for plots and tables.
+        median1=[quantilesc(:,12); quantilesf(:,12)];
         [RMSECS_model1, MSECS_model1, MAECS_model1,  PICS_model1, MISCS_model1, RMSEFS_model1, MSEFS_model1, MAEFS_model1, PIFS_model1, MISFS_model1]=computeforecastperformance(data1(:,[1 j+1]),datalatest(:,[1 j+1]),median1,forecast2,forecastingperiod);
-
-        [WISC_model1,WISFS_model1]=computeWIS(data1(:,[1 j+1]),datalatest(:,[1 j+1]),forecast2,forecastingperiod);
 
         % store metrics for calibration
         RMSECSS=[RMSECSS;[RMSECS_model1(end,end)]];
@@ -726,8 +725,8 @@ for i=tstart1:1:tend1  %rolling window analysis
 
         % Plot results
 
-        UB1 = max(quantile(forecast2', 0.975)', 0);
-        LB1 = max(quantile(forecast2', 0.025)', 0);
+        UB1 = [quantilesc(:,22); quantilesf(:,22)];
+        LB1 = [quantilesc(:,2); quantilesf(:,2)];
 
 
         if printscreen1
@@ -769,14 +768,14 @@ for i=tstart1:1:tend1  %rolling window analysis
             line1=plot(timevect_all,data_all(:,j),'bo');
             set(line1,'LineWidth',2)
 
-            line2=[timevect1(end) 0;timevect1(end) max(quantile(forecast2',0.975))*1.5];
+            line2=[timevect1(end) 0;timevect1(end) max(UB1)*1.5];
 
             if forecastingperiod>0
                 line1=plot(line2(:,1),line2(:,2),'k--');
                 set(line1,'LineWidth',2)
             end
 
-            axis([timevect1(1) timevect2(end) 0 max(quantile(forecast2',0.975))*1.5+1])
+            axis([timevect1(1) timevect2(end) 0 max(UB1)*1.5+1])
 
             xlabel('Time')
 
@@ -868,7 +867,7 @@ for i=tstart1:1:tend1  %rolling window analysis
         forecastdata = qdfForecastData(timevect2, data_all(:,j), [median1 LB1 UB1]);
         T = array2table(forecastdata);
         T.Properties.VariableNames(1:5) = {'time','data','median','LB','UB'};
-        T = addForecastMedians(T,median(forecast1,2),false);
+        T = addForecastMedians(T,qdfPredictiveQuantiles(forecast1,0.5,false),false);
 
         if numel(vars.fit_index) > 1
             series = qdfSeriesInfo(vars,j);
@@ -895,7 +894,6 @@ for i=tstart1:1:tend1  %rolling window analysis
         % <========== Compute quantiles of the calibration and forecasting periods and store ======================================>
         % <==================================================================================================>
 
-        [quantilesc,quantilesf]=computeQuantiles(data1(:,[1 j+1]),forecast2,forecastingperiod);
 
         quantilescs=[quantilescs;quantilesc];
 

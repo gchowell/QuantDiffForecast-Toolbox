@@ -58,8 +58,9 @@ def test_quickstart_outputs(quick, out):
         assert os.path.isfile(os.path.join(out, prefix + sfx))
     import pandas as pd
     trajectory = pd.read_csv(os.path.join(out, "Forecast-" + sfx))
-    np.testing.assert_allclose(trajectory.model_median, np.median(s.forecast1, axis=1))
-    np.testing.assert_allclose(trajectory.predictive_median, np.maximum(np.median(s.forecast2, axis=1), 0))
+    np.testing.assert_allclose(trajectory.model_median, np.quantile(s.forecast1, .5, axis=1, method='inverted_cdf'))
+    np.testing.assert_allclose(trajectory.predictive_median,
+                               np.maximum(np.quantile(s.forecast2, .5, axis=1, method='inverted_cdf'), 0))
     np.testing.assert_allclose(trajectory.point_forecast, trajectory.predictive_median)
     assert (trajectory.point_score_uses_model_median == 0).all()
     assert np.any(np.abs(trajectory.model_median - trajectory.predictive_median) > 1e-6)
@@ -99,7 +100,7 @@ def test_flu_forecast_csv_target_times(tmp_path, available_rows):
         assert np.isfinite(table.predictive_median).all()
     single = pd.read_csv(next(tmp_path.glob("Forecast-model_name-SEIR*.csv")))
     draws = result.windows[0].series[0].forecast2
-    np.testing.assert_array_equal(single.predictive_median, np.median(draws, axis=1))
+    np.testing.assert_array_equal(single.predictive_median, np.quantile(draws, .5, axis=1, method='inverted_cdf'))
 
     truth = tmp_path / "truth.csv"
     pd.DataFrame(flu[17:27], columns=["time", "data"]).to_csv(truth, index=False)

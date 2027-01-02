@@ -34,6 +34,12 @@ All 22 MATLAB presets have matching functions in [`quantdiffforecast.examples`](
 
 Archive earlier outputs before rerunning examples because some filenames are unchanged. Regenerate forecasts that used the old defaults before reusing them in comparisons or ensembles. To check the presets, run `python -m pytest -q tests/test_example_defaults.py` from this directory.
 
+## Changes in 2.5.2
+
+`q.compare_forecasts` and `q.run_ensemble` use `baseline_draws=6000` for simulated baselines. Odd counts round up to even. The empirical flat baseline retains 200 values. The Python ensemble plot uses exact quantile bands. `Nens` remains accepted for compatibility, and `q.linear_pool` still uses it when sampling trajectories. In the lower-level `q.forecast_scores` function, `baseline_draws` still accepts a matrix of trajectories.
+
+Rebuild comparisons and ensembles to rescore compatible saved draws, including the calibration WIS used for weights. Rerun individual forecasts to refresh their standalone score files. Run `python -m pytest -q tests/test_forecast_invariance.py` to check both corrections.
+
 ## Changes in 2.5.1
 
 `q.run_ensemble` checks all fitted observations before it computes Akaike weights (`"akaike"`, `1` or `0`). Calibration times, response columns in the same order and `params.fixI0` must agree. Selecting a single `fit_index` still uses the joint AICc. Different model states can represent the same observed response. Check the meaning and units of each column.
@@ -190,7 +196,7 @@ Most lines translate mechanically. These nine places do not, and each one change
 
 **`fmincon` + `MultiStart` becomes a multi-start L-BFGS-B.** SciPy has no MultiStart, so `fit_model` loops over the same start points (Latin hypercube over the box plus jittered copies of the seed) and keeps the best local solution. Everything that makes the MATLAB optimizer robust is reproduced: free coordinates mapped to the unit box, optional log10 search, objective divided by its value at the seed, failed ODE solves ranked above every valid value, the rescale pass, the stationarity check, the Nelder–Mead polish and the confirmation step. The local solver itself was a judgment call. SciPy's SQP (`SLSQP`) has no step-size stopping rule like fmincon's `StepTolerance`, and on this finite-difference objective one bootstrap refit ran for 185,000 evaluations. L-BFGS-B reaches the same optima (objective values agreeing to six significant digits or better on six test problems) and stops reliably. `params.optimOptions = {"Algorithm": "SLSQP"}` selects SLSQP.
 
-**`quantile` is not `numpy.quantile`.** MATLAB's `quantile` places the sorted sample at probabilities (i − 0.5)/n. NumPy's default uses (i − 1)/(n − 1). Prediction limits, coverage and WIS all differ between the two. The scoring functions use `scoring.mquantile` with `method="hazen"`. The empirical baseline uses the same interpolation rule as the three companion toolboxes. The ported score tests agree with the toolbox's reference values to 1e-8.
+**Quantiles.** `q.predictive_quantiles` selects the first value whose empirical CDF reaches each requested probability. For an even sample this gives the lower middle value at the median. Individual forecasts, baselines and ensembles share that convention. Each member's probability is divided across its draws. Parameter and latent-state intervals still use `scoring.mquantile` with `method="hazen"`.
 
 **Random numbers.** `rng(1, 'twister')` plus the global stream becomes a `numpy.random.Generator` passed explicitly (`seed=1`). `nbinrnd(r, p)` maps to `rng.negative_binomial(r, p)` with the same parameterization, `poissrnd` to `rng.poisson`, `normrnd` to `rng.normal`. Bootstrap datasets and predictive draws are generated in the parent process in a fixed order, and each refit gets its own child seed, so a run gives identical results with 1 or 8 workers. MATLAB and NumPy draw different numbers from the same seed, so bootstrap intervals agree statistically, not digit for digit.
 
